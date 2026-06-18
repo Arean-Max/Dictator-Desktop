@@ -4,4 +4,4 @@ pub mod theme;
 
 pub use error::CoreError;
 pub use paths::AppPaths;
-pub use theme::{MonoPalette, Rgb};
+pub use theme::{AccentColors, MonoPalette, Rgb};
