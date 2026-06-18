@@ -59,3 +59,27 @@ impl AccentColors {
     pub const ROSE: Rgb = Rgb(245, 92, 107);
 }
 
+pub struct LayoutMetrics;
+
+impl LayoutMetrics {
+    pub const WINDOW_WIDTH: f32 = 980.0;
+    pub const WINDOW_HEIGHT: f32 = 680.0;
+    pub const MIN_WINDOW_WIDTH: f32 = 880.0;
+    pub const MIN_WINDOW_HEIGHT: f32 = 600.0;
+    pub const SIDEBAR_WIDTH: f32 = 220.0;
+    pub const CONTENT_WIDTH: f32 = 720.0;
+    pub const ICON_TILE_SIZE: f32 = 26.0;
+    pub const ICON_TILE_RADIUS: f32 = 7.0;
+    pub const ROW_PADDING: f32 = 14.0;
+    pub const ROW_SPACING: f32 = 12.0;
+    pub const CARD_RADIUS: f32 = 10.0;
+    pub const STATUS_ROW_HEIGHT: f32 = 36.0;
+    pub const STATUS_TILE_HEIGHT: f32 = 54.0;
+    pub const SIDEBAR_STATUS_HEIGHT: f32 = 52.0;
+
+    pub fn content_inset(width: f32) -> f32 {
+        ((width - Self::CONTENT_WIDTH) * 0.5).floor().max(20.0)
+    }
+}
+
+
