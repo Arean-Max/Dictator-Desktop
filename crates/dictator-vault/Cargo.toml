@@ -1,0 +1,16 @@
+[package]
+name = "dictator-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+argon2.workspace = true
+chacha20poly1305.workspace = true
+dictator-core = { path = "../dictator-core" }
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
