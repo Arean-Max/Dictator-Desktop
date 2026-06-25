@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use dictator_core::CoreError;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::redact::{self, SecretPattern};
 use crate::store;
@@ -69,5 +69,36 @@ impl SecretVault {
             guard.patterns = redact::build_patterns(&guard.values);
         }
         Ok(removed)
+    }
+
+    pub fn redact_str(&self, text: &str) -> String {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        redact::redact_str(&guard.patterns, text)
+    }
+
+    pub fn redact_bytes(&self, bytes: &[u8]) -> Vec<u8> {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return bytes.to_vec();
+        };
+        self.redact_str(text).into_bytes()
+    }
+
+    pub fn env_pairs(&self) -> Vec<(String, Zeroizing<String>)> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .values
+            .iter()
+            .filter(|(k, _)| !k.starts_with("INTERNAL_"))
+            .map(|(k, v)| (k.clone(), Zeroizing::new(v.clone())))
+            .collect()
+    }
+}
+
+impl Drop for SecretVault {
+    fn drop(&mut self) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for value in guard.values.values_mut() {
+            value.zeroize();
+        }
     }
 }
