@@ -51,3 +51,28 @@ impl TelegramPolicy {
 fn is_destructive(action: &str) -> bool {
     matches!(action, "delete_messages" | "edit_message" | "block_user" | "leave_chat" | "change_privacy")
 }
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RememberedAnswers {
+    entries: BTreeMap<String, bool>,
+}
+
+impl RememberedAnswers {
+    pub fn lookup(&self, kind: &str, subject: &str, lockdown: bool) -> Option<bool> {
+        let key = format!("{kind}:{subject}");
+        let allowed = *self.entries.get(&key)?;
+        if lockdown && allowed {
+            return None;
+        }
+        Some(allowed)
+    }
+
+    pub fn set(&mut self, kind: &str, subject: &str, allowed: bool) {
+        self.entries.insert(format!("{kind}:{subject}"), allowed);
+    }
+
+    pub fn forget(&mut self, kind: &str, subject: &str) -> bool {
+        self.entries.remove(&format!("{kind}:{subject}")).is_some()
+    }
+}
+
