@@ -4,6 +4,7 @@ members = [
     "crates/dictator-core",
     "crates/dictator-vault",
     "crates/dictator-guard",
+    "crates/dictator-models",
 ]
 
 [workspace.package]
