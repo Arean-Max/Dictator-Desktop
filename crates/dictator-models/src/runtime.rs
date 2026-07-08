@@ -1,7 +1,9 @@
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use dictator_core::CoreError;
 use serde::{Deserialize, Serialize};
+use tokio::process::{Child, Command};
 
 use crate::provider::ModelProvider;
 
@@ -55,3 +57,63 @@ pub async fn probe_provider_models(provider: &ModelProvider, base_url: &str, api
     let health = if models.is_empty() { HealthStatus::NoModelsLoaded } else { HealthStatus::Ok };
     Ok(ModelProbeResult { status: health, models })
 }
+
+pub struct LocalLlamaServer {
+    child: Option<Child>,
+    active_model: Option<String>,
+    last_used: Instant,
+}
+
+impl LocalLlamaServer {
+    pub fn new() -> Self {
+        Self { child: None, active_model: None, last_used: Instant::now() }
+    }
+
+    pub fn ensure_started(&mut self, model_path: &Path, port: u16) -> Result<(), CoreError> {
+        let model_key = model_path.to_string_lossy().into_owned();
+        if self.active_model.as_deref() == Some(&model_key) && self.is_running() {
+            self.last_used = Instant::now();
+            return Ok(());
+        }
+        self.stop();
+        let child = Command::new("llama-server")
+            .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--ctx-size", "4096", "-m", &model_key])
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| CoreError::Io(format!("failed to start llama-server: {e}")))?;
+        self.child = Some(child);
+        self.active_model = Some(model_key);
+        self.last_used = Instant::now();
+        Ok(())
+    }
+
+    pub fn touch(&mut self) {
+        self.last_used = Instant::now();
+    }
+
+    pub fn unload_if_idle(&mut self, idle_secs: u64) -> bool {
+        if idle_secs > 0 && self.is_running() && self.last_used.elapsed().as_secs() >= idle_secs {
+            self.stop();
+            return true;
+        }
+        false
+    }
+
+    pub fn is_running(&mut self) -> bool {
+        matches!(self.child.as_mut().and_then(|c| c.try_wait().ok().flatten()), None) && self.child.is_some()
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.start_kill();
+        }
+        self.active_model = None;
+    }
+}
+
+impl Default for LocalLlamaServer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
