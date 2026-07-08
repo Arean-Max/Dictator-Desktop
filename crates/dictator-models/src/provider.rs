@@ -30,15 +30,13 @@ impl ModelProvider {
     }
 
     pub fn normalize_custom_url(raw: &str) -> Option<String> {
-        let mut s = raw.trim().to_string();
+        let mut s = raw.trim().trim_end_matches('/').to_string();
         for suffix in ["/chat/completions", "/completions", "/models"] {
             if s.to_ascii_lowercase().ends_with(suffix) {
                 s.truncate(s.len() - suffix.len());
             }
         }
-        while s.ends_with('/') {
-            s.pop();
-        }
+        let s = s.trim_end_matches('/').to_string();
         is_local_ai_endpoint(&s).then_some(s)
     }
 
