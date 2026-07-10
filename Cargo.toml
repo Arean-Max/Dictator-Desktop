@@ -6,6 +6,7 @@ members = [
     "crates/dictator-guard",
     "crates/dictator-models",
     "crates/dictator-proxy",
+    "crates/dictator-telegram",
 ]
 
 [workspace.package]
