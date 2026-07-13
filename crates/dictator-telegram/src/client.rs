@@ -1,0 +1,133 @@
+use std::time::Duration;
+
+use dictator_core::CoreError;
+use serde::Deserialize;
+use zeroize::Zeroizing;
+
+use crate::rules::BotMessageMeta;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotCallback {
+    pub id: String,
+    pub sender_id: i64,
+    pub chat_id: i64,
+    pub message_id: i64,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BotUpdate {
+    Message(BotMessageMeta),
+    Callback(BotCallback),
+}
+
+#[derive(Deserialize)]
+struct ApiResponse<T> {
+    ok: bool,
+    result: Option<T>,
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct BotIdentity {
+    pub id: i64,
+    pub username: Option<String>,
+    pub first_name: String,
+}
+
+pub struct TelegramBotClient {
+    http: reqwest::Client,
+    token: Zeroizing<String>,
+}
+
+impl TelegramBotClient {
+    pub fn new(token: impl Into<String>) -> Result<Self, CoreError> {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .build()
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(Self { http, token: Zeroizing::new(token.into()) })
+    }
+
+    fn endpoint(&self, method: &str) -> String {
+        format!("https://api.telegram.org/bot{}/{method}", self.token.as_str())
+    }
+
+    pub async fn get_me(&self) -> Result<BotIdentity, CoreError> {
+        let resp: ApiResponse<BotIdentity> = self
+            .http
+            .get(self.endpoint("getMe"))
+            .send()
+            .await
+            .map_err(|_| CoreError::Io("telegram getMe request failed".into()))?
+            .json()
+            .await
+            .map_err(|_| CoreError::Io("invalid telegram getMe response".into()))?;
+        if !resp.ok {
+            return Err(CoreError::Permission(resp.description.unwrap_or_else(|| "invalid bot token".into())));
+        }
+        resp.result.ok_or_else(|| CoreError::Io("missing bot identity".into()))
+    }
+
+    pub async fn get_updates(&self, offset: i64, timeout_secs: u64) -> Result<(i64, Vec<BotUpdate>), CoreError> {
+        let raw: ApiResponse<Vec<serde_json::Value>> = self
+            .http
+            .get(self.endpoint("getUpdates"))
+            .query(&[
+                ("offset", offset.to_string()),
+                ("timeout", timeout_secs.min(50).to_string()),
+            ])
+            .send()
+            .await
+            .map_err(|_| CoreError::Io("telegram getUpdates failed".into()))?
+            .json()
+            .await
+            .map_err(|_| CoreError::Io("invalid telegram updates payload".into()))?;
+        if !raw.ok {
+            return Err(CoreError::Permission(raw.description.unwrap_or_else(|| "telegram polling rejected".into())));
+        }
+        let items = raw.result.unwrap_or_default();
+        let mut next_offset = offset;
+        let mut updates = Vec::new();
+        for item in items {
+            let uid = item["update_id"].as_i64().unwrap_or(0);
+            if uid >= next_offset {
+                next_offset = uid + 1;
+            }
+            if let Some(parsed) = parse_update(uid, &item) {
+                updates.push(parsed);
+            }
+        }
+        Ok((next_offset, updates))
+    }
+}
+
+fn parse_update(update_id: i64, item: &serde_json::Value) -> Option<BotUpdate> {
+    if let Some(cq) = item.get("callback_query") {
+        let msg = cq.get("message")?;
+        return Some(BotUpdate::Callback(BotCallback {
+            id: cq["id"].as_str()?.to_string(),
+            sender_id: cq["from"]["id"].as_i64()?,
+            chat_id: msg["chat"]["id"].as_i64()?,
+            message_id: msg["message_id"].as_i64()?,
+            data: cq["data"].as_str().unwrap_or("").to_string(),
+        }));
+    }
+    let is_edit = item.get("edited_message").is_some();
+    let msg = item.get("message").or_else(|| item.get("edited_message"))?;
+    let from = msg.get("from")?;
+    Some(BotUpdate::Message(BotMessageMeta {
+        update_id,
+        sender_id: from["id"].as_i64()?,
+        chat_id: msg["chat"]["id"].as_i64()?,
+        chat_type: msg["chat"]["type"].as_str().unwrap_or("").to_string(),
+        is_bot: from["is_bot"].as_bool().unwrap_or(false),
+        is_edit,
+        is_forward: msg.get("forward_origin").is_some() || msg.get("forward_from").is_some(),
+        is_via_bot: msg.get("via_bot").is_some(),
+        is_business: msg.get("business_connection_id").is_some(),
+        text: msg["text"].as_str().or_else(|| msg["caption"].as_str()).unwrap_or("").to_string(),
+        sender_name: from["first_name"].as_str().unwrap_or("").to_string(),
+        username: from["username"].as_str().map(str::to_string),
+    }))
+}
