@@ -100,6 +100,53 @@ impl TelegramBotClient {
         }
         Ok((next_offset, updates))
     }
+
+    pub async fn send_message(&self, chat_id: i64, text: &str) -> Result<i64, CoreError> {
+        let payload = serde_json::json!({ "chat_id": chat_id, "text": text });
+        self.post_message_call("sendMessage", payload).await
+    }
+
+    pub async fn edit_message(&self, chat_id: i64, message_id: i64, text: &str) -> Result<i64, CoreError> {
+        let payload = serde_json::json!({ "chat_id": chat_id, "message_id": message_id, "text": text });
+        self.post_message_call("editMessageText", payload).await
+    }
+
+    pub async fn send_confirmation(&self, chat_id: i64, title: &str, token: &str) -> Result<i64, CoreError> {
+        let payload = serde_json::json!({
+            "chat_id": chat_id,
+            "text": title,
+            "reply_markup": {
+                "inline_keyboard": [[
+                    { "text": "Allow", "callback_data": format!("y:{token}") },
+                    { "text": "Deny", "callback_data": format!("n:{token}") }
+                ]]
+            }
+        });
+        self.post_message_call("sendMessage", payload).await
+    }
+
+    pub async fn answer_callback(&self, callback_id: &str, text: &str) -> Result<(), CoreError> {
+        let payload = serde_json::json!({ "callback_query_id": callback_id, "text": text });
+        let _ = self.http.post(self.endpoint("answerCallbackQuery")).json(&payload).send().await;
+        Ok(())
+    }
+
+    async fn post_message_call(&self, method: &str, payload: serde_json::Value) -> Result<i64, CoreError> {
+        let raw: ApiResponse<serde_json::Value> = self
+            .http
+            .post(self.endpoint(method))
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|_| CoreError::Io(format!("telegram {method} failed")))?
+            .json()
+            .await
+            .map_err(|_| CoreError::Io(format!("invalid telegram {method} response")))?;
+        if !raw.ok {
+            return Err(CoreError::Permission(raw.description.unwrap_or_else(|| "telegram call rejected".into())));
+        }
+        Ok(raw.result.and_then(|v| v["message_id"].as_i64()).unwrap_or(0))
+    }
 }
 
 fn parse_update(update_id: i64, item: &serde_json::Value) -> Option<BotUpdate> {
