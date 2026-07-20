@@ -1,3 +1,3 @@
 pub mod memory;
 
-pub use memory::{MemoryKind, MemoryRecord, MemoryStore};
+pub use memory::{ActivityEntry, MemoryKind, MemoryRecord, MemoryStore};

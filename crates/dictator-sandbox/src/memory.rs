@@ -41,6 +41,15 @@ impl MemoryKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityEntry {
+    pub id: i64,
+    pub action: String,
+    pub outcome: String,
+    pub detail: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryRecord {
     pub id: i64,
     pub kind: MemoryKind,
@@ -118,6 +127,40 @@ impl MemoryStore {
 
     pub fn clear_memories(&self) -> Result<(), CoreError> {
         self.conn.execute("DELETE FROM memories", []).map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn log_activity(&self, action: &str, outcome: &str, detail: &str) -> Result<(), CoreError> {
+        self.conn
+            .execute(
+                "INSERT INTO activity (action, outcome, detail, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![action, outcome, detail, epoch_secs()],
+            )
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn recent_activity(&self, limit: usize) -> Result<Vec<ActivityEntry>, CoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, action, outcome, detail, created_at FROM activity ORDER BY id DESC LIMIT ?1")
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                Ok(ActivityEntry {
+                    id: r.get(0)?,
+                    action: r.get(1)?,
+                    outcome: r.get(2)?,
+                    detail: r.get(3)?,
+                    created_at: r.get(4)?,
+                })
+            })
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| CoreError::Io(e.to_string()))
+    }
+
+    pub fn clear_activity(&self) -> Result<(), CoreError> {
+        self.conn.execute("DELETE FROM activity", []).map_err(|e| CoreError::Io(e.to_string()))?;
         Ok(())
     }
 }
