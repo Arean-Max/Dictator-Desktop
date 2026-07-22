@@ -57,6 +57,39 @@ pub fn host_memory_stats() -> HostStats {
             return HostStats { total_mb: total_kb / 1024, available_mb: avail_kb / 1024 };
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        return windows_memory_stats();
+    }
+    #[cfg(not(target_os = "windows"))]
+    HostStats { total_mb: 0, available_mb: 0 }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_memory_stats() -> HostStats {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        length: u32,
+        memory_load: u32,
+        total_phys: u64,
+        avail_phys: u64,
+        total_page_file: u64,
+        avail_page_file: u64,
+        total_virtual: u64,
+        avail_virtual: u64,
+        avail_extended_virtual: u64,
+    }
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
+    }
+    let mut st = MemoryStatusEx {
+        length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        memory_load: 0, total_phys: 0, avail_phys: 0, total_page_file: 0,
+        avail_page_file: 0, total_virtual: 0, avail_virtual: 0, avail_extended_virtual: 0,
+    };
+    if unsafe { GlobalMemoryStatusEx(&mut st) } != 0 {
+        return HostStats { total_mb: st.total_phys / (1024 * 1024), available_mb: st.avail_phys / (1024 * 1024) };
+    }
     HostStats { total_mb: 0, available_mb: 0 }
 }
 
