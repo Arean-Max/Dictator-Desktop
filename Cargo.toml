@@ -10,6 +10,7 @@ members = [
     "crates/dictator-dictation",
     "crates/dictator-sandbox",
     "crates/dictator-ipc",
+    "apps/dictator-cli",
 ]
 
 [workspace.package]
