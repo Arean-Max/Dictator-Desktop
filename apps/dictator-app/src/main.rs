@@ -1,4 +1,5 @@
 mod theme;
+mod widgets;
 
 use dictator_core::LayoutMetrics;
 use eframe::egui;
