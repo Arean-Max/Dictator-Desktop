@@ -22,6 +22,7 @@ dictator-telegram = { path = "../../crates/dictator-telegram" }
 dictator-vault = { path = "../../crates/dictator-vault" }
 eframe.workspace = true
 egui.workspace = true
+rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
