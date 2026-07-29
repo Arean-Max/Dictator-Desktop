@@ -1,0 +1,425 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{mpsc, Arc, Mutex, RwLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use dictator_core::{
+    AppPaths, HarnessConfig, Journal, UsageCounter,
+};
+use dictator_dictation::{AudioCapture, DotScopeSimulation, DotScopeTuning};
+use dictator_guard::{RememberedAnswers, TelegramPolicy};
+use dictator_models::{
+    scan_local_models, HealthStatus, HfModelFile, HfRepoSummary, LocalLlamaServer,
+    LocalModelFile, ModelProvider,
+};
+use dictator_proxy::ProxyState;
+use dictator_sandbox::{
+    detect_backend, host_memory_stats, ActivityEntry, HostStats, MemoryKind, MemoryRecord,
+    MemoryStore, SandboxBackend, SandboxOutput,
+};
+use dictator_telegram::{BotOwner, BotPairing};
+use dictator_vault::SecretVault;
+use rand::RngExt;
+use serde::{Deserialize, Serialize};
+use tokio::task::JoinHandle;
+use zeroize::Zeroizing;
+
+use crate::section::Section;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct TelegramState {
+    pub policy: TelegramPolicy,
+    pub owner: Option<BotOwner>,
+    pub remembered: RememberedAnswers,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomMcpServer {
+    pub name: String,
+    pub url: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PluginEntry {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub kind: &'static str,
+    pub summary: &'static str,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadState {
+    pub repo_id: String,
+    pub filename: String,
+    pub received: u64,
+    pub total: Option<u64>,
+}
+
+pub enum BotEvent {
+    Connected(String),
+    Paired(BotOwner),
+    MessageHandled { sender: String, summary: String },
+    Error(String),
+    Stopped,
+}
+
+pub enum AppEvent {
+    ProviderProbed { provider_id: String, status: HealthStatus, models: Vec<String> },
+    HfSearchDone(Result<Vec<HfRepoSummary>, String>),
+    HfRepoFiles { repo_id: String, result: Result<Vec<HfModelFile>, String> },
+    HfDownloadProgress(DownloadState),
+    HfDownloadDone { result: Result<String, String> },
+    ChatCompleted(Result<String, String>),
+    SandboxCompleted(Result<SandboxOutput, String>),
+    BotUpdated(BotEvent),
+    ProxyReady(Result<u16, String>),
+    WhisperCompleted(Result<String, String>),
+}
+
+pub struct AppState {
+    pub section: Section,
+    pub search_query: String,
+    pub status_panel_open: bool,
+    pub hide_to_tray: bool,
+    pub notice: Option<String>,
+    pub error: Option<String>,
+
+    pub paths: AppPaths,
+    pub config: HarnessConfig,
+    pub saved_config: HarnessConfig,
+
+    pub vault: Arc<RwLock<Option<Arc<SecretVault>>>>,
+    pub vault_has_file: bool,
+    pub vault_pass_input: Zeroizing<String>,
+    pub vault_secret_name: String,
+    pub vault_secret_value: Zeroizing<String>,
+    pub vault_error: Option<String>,
+
+    pub runtime: tokio::runtime::Runtime,
+    pub tx: mpsc::Sender<AppEvent>,
+    pub rx: mpsc::Receiver<AppEvent>,
+    pub journal: Arc<Journal>,
+    pub usage: Arc<UsageCounter>,
+    pub memory_store: Option<MemoryStore>,
+    pub proxy_state: Arc<RwLock<Option<Arc<ProxyState>>>>,
+    pub proxy_port: u16,
+    pub proxy_token: Zeroizing<String>,
+    pub proxy_handle: Option<JoinHandle<()>>,
+    pub ipc_handle: Option<JoinHandle<()>>,
+    pub llama_server: Arc<Mutex<LocalLlamaServer>>,
+
+    pub providers: Vec<ModelProvider>,
+    pub provider_probes: BTreeMap<String, (HealthStatus, Vec<String>)>,
+    pub local_models: Vec<LocalModelFile>,
+    pub hf_query: String,
+    pub hf_searching: bool,
+    pub hf_repos: Vec<HfRepoSummary>,
+    pub hf_selected_repo: Option<String>,
+    pub hf_files: Vec<HfModelFile>,
+    pub hf_loading_files: bool,
+    pub hf_download: Option<DownloadState>,
+    pub api_key_input: Zeroizing<String>,
+
+    pub dictation_enabled: bool,
+    pub dictation_mode: String,
+    pub capture: Option<AudioCapture>,
+    pub dot_scope: DotScopeSimulation,
+    pub last_transcript: String,
+    pub last_frame: Instant,
+
+    pub backend: SandboxBackend,
+    pub host_stats: HostStats,
+    pub last_stats_poll: Instant,
+    pub sandbox_cmd: String,
+    pub sandbox_running: bool,
+    pub sandbox_output: Option<SandboxOutput>,
+
+    pub telegram: TelegramState,
+    pub pairing: Arc<Mutex<BotPairing>>,
+    pub bot_token_input: Zeroizing<String>,
+    pub bot_running: bool,
+    pub bot_username: Option<String>,
+    pub bot_error: Option<String>,
+    pub bot_task: Option<JoinHandle<()>>,
+    pub block_chat_input: String,
+    pub full_access_confirm: bool,
+
+    pub plugins_tab: usize,
+    pub plugins: Vec<PluginEntry>,
+    pub mcp_servers: Vec<CustomMcpServer>,
+    pub mcp_name_input: String,
+    pub mcp_url_input: String,
+
+    pub memories: Vec<MemoryRecord>,
+    pub memory_kind: MemoryKind,
+    pub memory_input: String,
+
+    pub activities: Vec<ActivityEntry>,
+    pub activity_filter: String,
+    pub activity_tab: usize,
+
+    pub system_url_input: String,
+    pub workspace_files: Vec<String>,
+
+    pub chat_messages: Vec<ChatMessage>,
+    pub chat_input: String,
+    pub chat_busy: bool,
+    pub chat_error: Option<String>,
+}
+
+impl AppState {
+    pub fn bootstrap() -> Self {
+        let paths = AppPaths::resolve().expect("failed to resolve app directories");
+        let _ = paths.ensure_dirs();
+        let config = HarnessConfig::load(&paths.config_file()).unwrap_or_default();
+        let saved_config = config.clone();
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("failed to build async runtime");
+
+        let (tx, rx) = mpsc::channel();
+        let journal = Arc::new(Journal::new(Some(paths.journal_file())));
+        let usage = Arc::new(UsageCounter::new());
+        let memory_store = MemoryStore::open(&paths.db_file()).ok();
+        let telegram: TelegramState = load_json(&paths.data_dir.join("telegram.json"));
+        let mcp_servers: Vec<CustomMcpServer> = load_json(&paths.data_dir.join("mcp.json"));
+        let local_models = scan_local_models(&paths.models_dir).unwrap_or_default();
+        let memories = memory_store.as_ref().and_then(|s| s.list_memories(100).ok()).unwrap_or_default();
+        let activities = memory_store.as_ref().and_then(|s| s.recent_activity(120).ok()).unwrap_or_default();
+        let vault_has_file = paths.vault_file().exists();
+        let proxy_token = Zeroizing::new(random_hex_token());
+
+        let mut state = Self {
+            section: Section::Home,
+            search_query: String::new(),
+            status_panel_open: false,
+            hide_to_tray: false,
+            notice: None,
+            error: None,
+            paths,
+            config,
+            saved_config,
+            vault: Arc::new(RwLock::new(None)),
+            vault_has_file,
+            vault_pass_input: Zeroizing::new(String::new()),
+            vault_secret_name: String::new(),
+            vault_secret_value: Zeroizing::new(String::new()),
+            vault_error: None,
+            runtime,
+            tx,
+            rx,
+            journal,
+            usage,
+            memory_store,
+            proxy_state: Arc::new(RwLock::new(None)),
+            proxy_port: 0,
+            proxy_token,
+            proxy_handle: None,
+            ipc_handle: None,
+            llama_server: Arc::new(Mutex::new(LocalLlamaServer::new())),
+            providers: ModelProvider::builtin(),
+            provider_probes: BTreeMap::new(),
+            local_models,
+            hf_query: String::new(),
+            hf_searching: false,
+            hf_repos: Vec::new(),
+            hf_selected_repo: None,
+            hf_files: Vec::new(),
+            hf_loading_files: false,
+            hf_download: None,
+            api_key_input: Zeroizing::new(String::new()),
+            dictation_enabled: false,
+            dictation_mode: "Push-to-talk".into(),
+            capture: None,
+            dot_scope: DotScopeSimulation::new(DotScopeTuning::default()),
+            last_transcript: String::new(),
+            last_frame: Instant::now(),
+            backend: detect_backend(),
+            host_stats: host_memory_stats(),
+            last_stats_poll: Instant::now(),
+            sandbox_cmd: "ls -la".into(),
+            sandbox_running: false,
+            sandbox_output: None,
+            telegram,
+            pairing: Arc::new(Mutex::new(BotPairing::default())),
+            bot_token_input: Zeroizing::new(String::new()),
+            bot_running: false,
+            bot_username: None,
+            bot_error: None,
+            bot_task: None,
+            block_chat_input: String::new(),
+            full_access_confirm: false,
+            plugins_tab: 0,
+            plugins: default_plugins(),
+            mcp_servers,
+            mcp_name_input: String::new(),
+            mcp_url_input: String::new(),
+            memories,
+            memory_kind: MemoryKind::Fact,
+            memory_input: String::new(),
+            activities,
+            activity_filter: String::new(),
+            activity_tab: 0,
+            system_url_input: "https://github.com/Arean-Max".into(),
+            workspace_files: Vec::new(),
+            chat_messages: Vec::new(),
+            chat_input: String::new(),
+            chat_busy: false,
+            chat_error: None,
+        };
+        state.refresh_workspace_files();
+        state.start_background_services();
+        state
+    }
+
+    pub fn save_config_if_dirty(&mut self) {
+        if self.config != self.saved_config {
+            if let Err(err) = self.config.save(&self.paths.config_file()) {
+                self.error = Some(err.to_string());
+            } else {
+                self.saved_config = self.config.clone();
+                self.sync_proxy_target();
+            }
+        }
+    }
+
+    pub fn save_telegram_state(&self) {
+        save_json(&self.paths.data_dir.join("telegram.json"), &self.telegram);
+    }
+
+    pub fn save_mcp_servers(&self) {
+        save_json(&self.paths.data_dir.join("mcp.json"), &self.mcp_servers);
+    }
+
+    pub fn unlock_vault(&mut self) {
+        let pass = self.vault_pass_input.as_bytes().to_vec();
+        if pass.len() < 8 {
+            self.vault_error = Some("Passphrase must be at least 8 characters".into());
+            return;
+        }
+        match SecretVault::open(self.paths.vault_file(), pass) {
+            Ok(v) => {
+                let opened = Arc::new(v);
+                let redactor_ref = Arc::clone(&opened);
+                self.journal.set_redactor(Arc::new(move |s| redactor_ref.redact_str(s)));
+                *self.vault.write().unwrap_or_else(|e| e.into_inner()) = Some(opened);
+                self.vault_pass_input = Zeroizing::new(String::new());
+                self.vault_error = None;
+                self.vault_has_file = true;
+                self.notice = Some("Vault unlocked".into());
+                self.restart_proxy();
+            }
+            Err(err) => {
+                self.vault_error = Some(err.to_string());
+            }
+        }
+    }
+
+    pub fn lock_vault(&mut self) {
+        *self.vault.write().unwrap_or_else(|e| e.into_inner()) = None;
+        self.notice = Some("Vault locked".into());
+        self.restart_proxy();
+    }
+
+    pub fn current_provider(&self) -> ModelProvider {
+        ModelProvider::by_id(&self.config.provider).unwrap_or_else(|| self.providers[0].clone())
+    }
+
+    pub fn effective_base_url(&self) -> String {
+        if !self.config.custom_base_url.is_empty() {
+            return self.config.custom_base_url.clone();
+        }
+        self.current_provider().base_url
+    }
+
+    pub fn refresh_local_models(&mut self) {
+        self.local_models = scan_local_models(&self.paths.models_dir).unwrap_or_default();
+    }
+
+    pub fn refresh_workspace_files(&mut self) {
+        self.workspace_files =
+            dictator_sandbox::list_workspace_dir(&self.paths.data_dir, ".").unwrap_or_default();
+    }
+
+    pub fn reload_memories(&mut self) {
+        if let Some(store) = &self.memory_store {
+            self.memories = store.list_memories(100).unwrap_or_default();
+        }
+    }
+
+    pub fn reload_activities(&mut self) {
+        if let Some(store) = &self.memory_store {
+            self.activities = store.recent_activity(120).unwrap_or_default();
+        }
+    }
+
+    pub fn record_activity(&mut self, action: &str, outcome: &str, detail: &str) {
+        self.journal.log(action, detail);
+        if let Some(store) = &self.memory_store {
+            let _ = store.log_activity(action, outcome, detail);
+            self.reload_activities();
+        }
+    }
+
+    pub fn now_secs() -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    }
+}
+
+fn default_plugins() -> Vec<PluginEntry> {
+    vec![
+        PluginEntry { id: "terminal", title: "Local Sandbox Shell", kind: "Service", summary: "Run commands isolated with bwrap/containers", enabled: true },
+        PluginEntry { id: "hf-hub", title: "Hugging Face Hub", kind: "App", summary: "Search and download quantized GGUF models", enabled: true },
+        PluginEntry { id: "whisper-local", title: "Local Whisper", kind: "Add-on", summary: "Offline speech recognition without cloud upload", enabled: true },
+        PluginEntry { id: "telegram-bot", title: "Telegram Bot API", kind: "App", summary: "Safe owner-paired remote control via @BotFather", enabled: true },
+        PluginEntry { id: "sqlite-memory", title: "Encrypted Memory DB", kind: "Service", summary: "Embedded SQLite memory with zero JVM/Python overhead", enabled: true },
+        PluginEntry { id: "mcp-bridge", title: "Local MCP Socket", kind: "Add-on", summary: "Connect external tools via local UNIX/pipe JSON-RPC", enabled: false },
+    ]
+}
+
+fn load_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_json<T: serde::Serialize>(path: &Path, value: &T) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(value) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+fn random_hex_token() -> String {
+    let mut rng = rand::rng();
+    let bytes: [u8; 16] = rng.random();
+    let mut out = String::with_capacity(32);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
