@@ -13,5 +13,17 @@ path = "src/main.rs"
 [dependencies]
 dictator-core = { path = "../../crates/dictator-core" }
 dictator-dictation = { path = "../../crates/dictator-dictation" }
+dictator-guard = { path = "../../crates/dictator-guard" }
+dictator-ipc = { path = "../../crates/dictator-ipc" }
+dictator-models = { path = "../../crates/dictator-models" }
+dictator-proxy = { path = "../../crates/dictator-proxy" }
+dictator-sandbox = { path = "../../crates/dictator-sandbox" }
+dictator-telegram = { path = "../../crates/dictator-telegram" }
+dictator-vault = { path = "../../crates/dictator-vault" }
 eframe.workspace = true
 egui.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
