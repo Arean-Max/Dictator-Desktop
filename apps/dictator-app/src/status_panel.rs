@@ -1,0 +1,196 @@
+use dictator_core::{LayoutMetrics, ThemeMode};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, CursorIcon, Frame, Margin, RichText, Sense, Stroke, Ui,
+    Vec2,
+};
+
+use crate::dot_scope_view::paint_dot_scope;
+use crate::section::Section;
+use crate::state::AppState;
+use crate::theme::{accent_mint, accent_rose, MonoTheme};
+use crate::widgets::divider;
+
+pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppState) {
+    if !state.status_panel_open {
+        return;
+    }
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        state.status_panel_open = false;
+        return;
+    }
+
+    let screen = ctx.content_rect();
+    let pos = egui::pos2(
+        screen.left() + 14.0,
+        (screen.bottom() - 405.0).max(screen.top() + 16.0),
+    );
+
+    egui::Area::new(egui::Id::unique("dictator_status_panel"))
+        .fixed_pos(pos)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            Frame::NONE
+                .fill(theme.card)
+                .stroke(Stroke::new(1.0, theme.border))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(304.0);
+                    draw_panel_header(ui, theme, state);
+                    ui.add_space(10.0);
+                    draw_tile_grid(ui, theme, state);
+                    ui.add_space(10.0);
+                    divider(ui, theme);
+                    ui.add_space(6.0);
+                    draw_action_rows(ctx, ui, theme, state);
+                });
+        });
+}
+
+fn draw_panel_header(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(RichText::new("Dictator Desktop").size(15.0).strong().color(theme.text));
+            let proxy_note = if state.proxy_port > 0 {
+                format!("Local Proxy 127.0.0.1:{}", state.proxy_port)
+            } else {
+                "Proxy offline".into()
+            };
+            ui.label(RichText::new(proxy_note).size(11.5).color(theme.muted));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(egui::Button::new(RichText::new("x").size(13.0).color(theme.muted)).frame(false))
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .clicked()
+            {
+                state.status_panel_open = false;
+            }
+        });
+    });
+
+    if state.capture.is_some() {
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(state.last_frame).as_secs_f32().clamp(0.004, 0.05);
+        let loudness = state.capture.as_ref().map_or(0.0, |c| c.loudness());
+        ui.add_space(6.0);
+        paint_dot_scope(ui, theme, &mut state.dot_scope, dt, loudness);
+    }
+}
+
+fn draw_tile_grid(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let model_val = if state.config.model.is_empty() {
+        state.current_provider().title
+    } else {
+        state.config.model.clone()
+    };
+    let dict_val = if state.capture.is_some() { "Recording" } else { "Ready" };
+    let bot_val = match &state.bot_username {
+        Some(name) if state.bot_running => format!("@{name}"),
+        _ => "Disconnected".into(),
+    };
+    let ram_val = format!("{} / {} MB", state.host_stats.available_mb, state.host_stats.total_mb);
+
+    ui.columns(2, |cols| {
+        if status_tile(&mut cols[0], theme, "Model", &model_val, accent_mint()) {
+            state.section = Section::Model;
+            state.status_panel_open = false;
+        }
+        let dict_tint = if state.capture.is_some() { accent_rose() } else { theme.muted };
+        if status_tile(&mut cols[1], theme, "Dictation", dict_val, dict_tint) {
+            state.toggle_dictation();
+        }
+    });
+    ui.add_space(6.0);
+    ui.columns(2, |cols| {
+        let bot_tint = if state.bot_running { accent_mint() } else { theme.muted };
+        if status_tile(&mut cols[0], theme, "Telegram Bot", &bot_val, bot_tint) {
+            state.section = Section::Telegram;
+            state.status_panel_open = false;
+        }
+        if status_tile(&mut cols[1], theme, "Free RAM", &ram_val, theme.text) {
+            state.section = Section::Computer;
+            state.status_panel_open = false;
+        }
+    });
+}
+
+fn status_tile(ui: &mut Ui, theme: MonoTheme, label: &str, value: &str, dot: Color32) -> bool {
+    let size = Vec2::new(ui.available_width(), LayoutMetrics::STATUS_TILE_HEIGHT);
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
+    resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let fill = if resp.hovered() { theme.hover } else { theme.sidebar_bg };
+    ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
+    ui.painter()
+        .rect_stroke(rect, CornerRadius::same(9), Stroke::new(1.0, theme.border), egui::StrokeKind::Inside);
+    ui.painter().circle_filled(egui::pos2(rect.left() + 12.0, rect.top() + 15.0), 3.5, dot);
+    ui.painter().text(
+        egui::pos2(rect.left() + 21.0, rect.top() + 15.0),
+        Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(11.0),
+        theme.muted,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 10.0, rect.bottom() - 16.0),
+        Align2::LEFT_CENTER,
+        truncate_val(value, 18),
+        egui::FontId::proportional(12.5),
+        theme.text,
+    );
+    resp.clicked()
+}
+
+fn draw_action_rows(ctx: &egui::Context, ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    if panel_row(ui, theme, "Open Assistant", false) {
+        state.section = Section::Chat;
+        state.status_panel_open = false;
+    }
+    if panel_row(ui, theme, "Browse Hugging Face GGUF", false) {
+        state.section = Section::Model;
+        state.status_panel_open = false;
+    }
+    let theme_label = match state.config.theme {
+        ThemeMode::System => "Appearance: System",
+        ThemeMode::Dark => "Appearance: Dark",
+        ThemeMode::Light => "Appearance: Light",
+    };
+    if panel_row(ui, theme, theme_label, false) {
+        state.config.theme = match state.config.theme {
+            ThemeMode::System => ThemeMode::Dark,
+            ThemeMode::Dark => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::System,
+        };
+    }
+    if panel_row(ui, theme, "Quit Dictator", true) {
+        state.stop_telegram_bot();
+        state.llama_server.lock().unwrap_or_else(|e| e.into_inner()).stop();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}
+
+fn panel_row(ui: &mut Ui, theme: MonoTheme, title: &str, destructive: bool) -> bool {
+    let size = Vec2::new(ui.available_width(), LayoutMetrics::STATUS_ROW_HEIGHT);
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
+    resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(7), theme.hover);
+    }
+    let color = if destructive { Color32::from_rgb(245, 92, 107) } else { theme.text };
+    ui.painter().text(
+        egui::pos2(rect.left() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(12.5),
+        color,
+    );
+    resp.clicked()
+}
+
+fn truncate_val(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max.saturating_sub(3)).collect();
+    format!("{head}...")
+}
