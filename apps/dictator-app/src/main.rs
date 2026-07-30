@@ -1,7 +1,9 @@
 mod dot_scope_view;
 mod section;
+mod state;
 mod theme;
 mod widgets;
+mod workers;
 
 use dictator_core::LayoutMetrics;
 use eframe::egui;
