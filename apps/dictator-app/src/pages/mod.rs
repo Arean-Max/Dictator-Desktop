@@ -1,0 +1,121 @@
+pub mod activity;
+pub mod chat;
+pub mod computer;
+pub mod dictation;
+pub mod home;
+pub mod memory;
+pub mod model;
+pub mod plugins;
+pub mod privacy;
+pub mod secrets;
+pub mod system;
+pub mod telegram;
+
+use dictator_core::LayoutMetrics;
+use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Frame, Margin, RichText, Stroke, Ui};
+
+use crate::section::Section;
+use crate::state::AppState;
+use crate::theme::{accent_mint, accent_rose, MonoTheme};
+use crate::widgets::{card_frame, page_column, pill_button};
+
+pub fn draw_active_page(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    egui::CentralPanel::default()
+        .frame(Frame::NONE.fill(theme.bg).inner_margin(Margin::ZERO))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                page_column(ui, LayoutMetrics::CONTENT_WIDTH, |ui| {
+                    draw_banner(ui, theme, state);
+                    match state.section {
+                        Section::Home => home::draw(ui, theme, state),
+                        Section::Dictation => dictation::draw(ui, theme, state),
+                        Section::Chat => chat::draw(ui, theme, state),
+                        Section::Model => model::draw(ui, theme, state),
+                        Section::Computer => computer::draw(ui, theme, state),
+                        Section::Plugins => plugins::draw(ui, theme, state),
+                        Section::Memory => memory::draw(ui, theme, state),
+                        Section::Telegram => telegram::draw(ui, theme, state),
+                        Section::System => system::draw(ui, theme, state),
+                        Section::Secrets => secrets::draw(ui, theme, state),
+                        Section::Privacy => privacy::draw(ui, theme, state),
+                        Section::Activity => activity::draw(ui, theme, state),
+                    }
+                    ui.add_space(28.0);
+                });
+            });
+        });
+}
+
+fn draw_banner(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let (msg, tint, is_err) = if let Some(err) = &state.error {
+        (err.clone(), accent_rose(), true)
+    } else if let Some(note) = &state.notice {
+        (note.clone(), accent_mint(), false)
+    } else {
+        return;
+    };
+    ui.add_space(10.0);
+    Frame::NONE
+        .fill(tint.linear_multiply(0.14))
+        .stroke(Stroke::new(1.0, tint))
+        .corner_radius(CornerRadius::same(9))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(msg).size(12.5).color(theme.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new(RichText::new("Dismiss").size(11.5).color(theme.muted)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE))
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        if is_err {
+                            state.error = None;
+                        } else {
+                            state.notice = None;
+                        }
+                    }
+                });
+            });
+        });
+}
+
+pub fn vault_unlock_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) -> bool {
+    let unlocked = state.vault.read().unwrap_or_else(|e| e.into_inner()).is_some();
+    if unlocked {
+        return true;
+    }
+    card_frame(theme).show(ui, |ui| {
+        let heading = if state.vault_has_file {
+            "Unlock Encrypted Secret Vault"
+        } else {
+            "Create Encrypted Vault Passphrase"
+        };
+        ui.label(RichText::new(heading).size(13.5).strong().color(theme.text));
+        ui.label(
+            RichText::new("Secrets are encrypted on disk with Argon2 + XChaCha20-Poly1305 (0600).")
+                .size(11.5)
+                .color(theme.muted),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let enter = ui
+                .add(
+                    egui::TextEdit::singleline(&mut *state.vault_pass_input)
+                        .password(true)
+                        .hint_text("Minimum 8 characters")
+                        .desired_width(240.0),
+                )
+                .lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if enter || pill_button(ui, theme, "Unlock", false, true).clicked() {
+                state.unlock_vault();
+            }
+        });
+        if let Some(err) = &state.vault_error {
+            ui.add_space(4.0);
+            ui.label(RichText::new(err).size(11.5).color(accent_rose()));
+        }
+    });
+    false
+}
