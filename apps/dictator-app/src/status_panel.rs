@@ -163,6 +163,7 @@ fn draw_action_rows(ctx: &egui::Context, ui: &mut Ui, theme: MonoTheme, state: &
         };
     }
     if panel_row(ui, theme, "Quit Dictator", true) {
+        state.hide_to_tray = true;
         state.stop_telegram_bot();
         state.llama_server.lock().unwrap_or_else(|e| e.into_inner()).stop();
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
