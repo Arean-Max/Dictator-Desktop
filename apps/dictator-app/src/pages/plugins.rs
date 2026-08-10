@@ -27,6 +27,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             _ => None,
         };
         let mut count = 0usize;
+        let mut plugin_dirty = false;
         for plugin in &mut state.plugins {
             if let Some(kind) = filter
                 && plugin.kind != kind
@@ -39,8 +40,13 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             count += 1;
             let sub = format!("{}  |  {}", plugin.kind, plugin.summary);
             setting_row(ui, theme, None, plugin.title, Some(&sub), |ui| {
-                mono_switch(ui, theme, &mut plugin.enabled, true);
+                if mono_switch(ui, theme, &mut plugin.enabled, true).changed() {
+                    plugin_dirty = true;
+                }
             });
+        }
+        if plugin_dirty {
+            state.save_plugin_flags();
         }
         if count == 0 {
             note(ui, theme, "No plugins match the selected category.");
