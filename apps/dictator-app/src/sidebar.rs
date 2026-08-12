@@ -6,7 +6,7 @@ use eframe::egui::{
 
 use crate::section::{search_sections, Section};
 use crate::state::AppState;
-use crate::theme::{accent_mint, accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{divider, icon_tile};
 
 pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -81,7 +81,7 @@ fn draw_search_results(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         return;
     }
     for (sec, _) in matches {
-        if sidebar_row(ui, theme, sec, state.section == sec, section_badge(state, sec)) {
+        if sidebar_row(ui, theme, sec, state.section == sec, section_badge(state, theme, sec)) {
             state.section = sec;
             state.search_query.clear();
         }
@@ -96,18 +96,18 @@ fn draw_grouped_sections(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.add_space(4.0);
         }
         for &sec in *sections {
-            if sidebar_row(ui, theme, sec, state.section == sec, section_badge(state, sec)) {
+            if sidebar_row(ui, theme, sec, state.section == sec, section_badge(state, theme, sec)) {
                 state.section = sec;
             }
         }
     }
 }
 
-fn section_badge(state: &AppState, sec: Section) -> Option<(&'static str, Color32)> {
+fn section_badge(state: &AppState, theme: MonoTheme, sec: Section) -> Option<(&'static str, Color32)> {
     match sec {
-        Section::Dictation if state.capture.is_some() => Some(("REC", accent_rose())),
-        Section::Telegram if state.bot_running => Some(("ON", accent_mint())),
-        Section::Privacy if state.config.lockdown => Some(("LOCK", accent_rose())),
+        Section::Dictation if state.capture.is_some() => Some(("REC", theme.danger)),
+        Section::Telegram if state.bot_running => Some(("ON", theme.ok)),
+        Section::Privacy if state.config.lockdown => Some(("LOCK", theme.danger)),
         _ => None,
     }
 }
@@ -167,9 +167,9 @@ fn draw_status_trigger(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, theme.border), egui::StrokeKind::Inside);
 
     let dot_color = if state.capture.is_some() {
-        accent_rose()
+        theme.danger
     } else if state.proxy_port > 0 {
-        accent_mint()
+        theme.ok
     } else {
         theme.muted
     };

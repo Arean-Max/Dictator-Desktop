@@ -2,7 +2,7 @@ use eframe::egui::{self, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{card_frame, note, page_header, pill_button};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -26,7 +26,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     if let Some(err) = &state.chat_error {
         card_frame(theme).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(err).size(12.0).color(accent_rose()));
+                ui.label(RichText::new(err).size(12.0).color(theme.danger));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if pill_button(ui, theme, "Check Model", false, true).clicked() {
                         state.section = Section::Model;

@@ -3,7 +3,7 @@ use eframe::egui::{RichText, Ui};
 
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_mint, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{caption, card_frame, divider, mono_switch, page_header, pill_button, segmented_tabs, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -99,7 +99,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     caption(ui, theme, "Privacy Guarantee");
     card_frame(theme).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Zero Telemetry Active").size(13.0).strong().color(accent_mint()));
+            ui.label(RichText::new("Zero Telemetry Active").size(13.0).strong().color(theme.ok));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if pill_button(ui, theme, "Security Audit", false, true).clicked() {
                     state.section = Section::Privacy;
