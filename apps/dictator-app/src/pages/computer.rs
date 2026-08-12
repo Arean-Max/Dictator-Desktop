@@ -3,7 +3,7 @@ use eframe::egui::{self, RichText, Ui};
 
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_amber, accent_mint, accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{caption, card_frame, divider, mono_switch, note, page_header, pill_button, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -88,11 +88,11 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         } else if let Some(out) = &state.sandbox_output {
             ui.add_space(6.0);
             let badge_color = if out.exit_code == 0 {
-                accent_mint()
+                theme.ok
             } else if out.timed_out {
-                accent_amber()
+                theme.warn
             } else {
-                accent_rose()
+                theme.danger
             };
             ui.label(
                 RichText::new(format!("Exit code: {}  |  timed_out: {}", out.exit_code, out.timed_out))
@@ -104,7 +104,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 ui.label(RichText::new(&out.stdout).monospace().size(11.5).color(theme.text));
             }
             if !out.stderr.is_empty() {
-                ui.label(RichText::new(&out.stderr).monospace().size(11.5).color(accent_rose()));
+                ui.label(RichText::new(&out.stderr).monospace().size(11.5).color(theme.danger));
             }
         } else {
             note(ui, theme, "Output is truncated safely at 60,000 characters.");

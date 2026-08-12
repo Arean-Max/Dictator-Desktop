@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 use crate::pages::vault_unlock_card;
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_amber, accent_mint, accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{caption, card_frame, divider, mono_switch, note, page_header, pill_button, segmented_tabs, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -84,7 +84,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
         if let Some(err) = &state.bot_error {
             ui.add_space(4.0);
-            ui.label(RichText::new(err).size(11.5).color(accent_rose()));
+            ui.label(RichText::new(err).size(11.5).color(theme.danger));
         }
     });
 
@@ -153,7 +153,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     changed = true;
                 }
             } else if state.full_access_confirm {
-                ui.label(RichText::new("Confirm?").size(11.5).color(accent_amber()));
+                ui.label(RichText::new("Confirm?").size(11.5).color(theme.warn));
                 if pill_button(ui, theme, "Yes", true, true).clicked() {
                     state.telegram.policy.full_access = true;
                     state.full_access_confirm = false;
@@ -235,6 +235,5 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 });
             }
         }
-        let _ = accent_mint();
     });
 }

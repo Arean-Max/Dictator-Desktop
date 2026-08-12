@@ -16,7 +16,7 @@ use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Frame, Margin, RichT
 
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_mint, accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{card_frame, page_column, pill_button};
 
 pub fn draw_active_page(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -48,9 +48,9 @@ pub fn draw_active_page(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
 fn draw_banner(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let (msg, tint, is_err) = if let Some(err) = &state.error {
-        (err.clone(), accent_rose(), true)
+        (err.clone(), theme.danger, true)
     } else if let Some(note) = &state.notice {
-        (note.clone(), accent_mint(), false)
+        (note.clone(), theme.ok, false)
     } else {
         return;
     };
@@ -114,7 +114,7 @@ pub fn vault_unlock_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) ->
         });
         if let Some(err) = &state.vault_error {
             ui.add_space(4.0);
-            ui.label(RichText::new(err).size(11.5).color(accent_rose()));
+            ui.label(RichText::new(err).size(11.5).color(theme.danger));
         }
     });
     false

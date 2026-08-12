@@ -2,7 +2,7 @@ use eframe::egui::{self, RichText, Ui};
 
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_mint, accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{caption, card_frame, divider, note, page_header, pill_button, segmented_tabs};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -59,7 +59,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 if idx > 0 {
                     divider(ui, theme);
                 }
-                let ok_color = if entry.outcome == "ok" { accent_mint() } else { accent_rose() };
+                let ok_color = if entry.outcome == "ok" { theme.ok } else { theme.danger };
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&entry.action).size(12.0).strong().color(theme.text));
                     ui.label(RichText::new(&entry.outcome).size(11.5).color(ok_color));
