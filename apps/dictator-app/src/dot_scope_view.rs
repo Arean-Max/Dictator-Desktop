@@ -1,7 +1,7 @@
 use dictator_dictation::{DotScopeSimulation, DotScopeStage};
 use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 
-use crate::theme::{accent_blue, accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 
 pub fn paint_dot_scope(ui: &mut egui::Ui, theme: MonoTheme, sim: &mut DotScopeSimulation, dt: f32, loudness: f32) {
     let stage = sim.stage;
@@ -18,8 +18,8 @@ pub fn paint_dot_scope(ui: &mut egui::Ui, theme: MonoTheme, sim: &mut DotScopeSi
     ui.painter().rect(rect, radius, plate, Stroke::new(1.0, rim), egui::StrokeKind::Inside);
 
     let tint = match stage {
-        DotScopeStage::Processing => accent_blue(),
-        DotScopeStage::Failed => accent_rose(),
+        DotScopeStage::Processing => theme.muted,
+        DotScopeStage::Failed => theme.danger,
         _ => theme.text,
     };
     let center = rect.center();
