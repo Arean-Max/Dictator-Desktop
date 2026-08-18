@@ -1,13 +1,13 @@
 use dictator_core::LayoutMetrics;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, Frame, Margin, RichText, Sense, Stroke, Ui,
-    Vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, Frame, Margin, Rect, RichText, Sense, Stroke,
+    Ui, Vec2,
 };
 
+use crate::icons::{draw_icon, IconKind};
 use crate::section::{search_sections, Section};
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{divider, icon_tile};
 
 pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let w = LayoutMetrics::SIDEBAR_WIDTH;
@@ -19,12 +19,13 @@ pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .frame(
             Frame::NONE
                 .fill(theme.sidebar_bg)
-                .inner_margin(Margin::symmetric(10, 10)),
+                .stroke(Stroke::new(1.0, theme.border))
+                .inner_margin(Margin::symmetric(10, 12)),
         )
         .show(ui, |ui| {
             draw_search_bar(ui, theme, state);
-            ui.add_space(6.0);
-            let list_height = (ui.available_height() - LayoutMetrics::SIDEBAR_STATUS_HEIGHT - 14.0).max(120.0);
+            ui.add_space(10.0);
+            let list_height = (ui.available_height() - LayoutMetrics::SIDEBAR_STATUS_HEIGHT - 12.0).max(120.0);
             egui::ScrollArea::vertical()
                 .max_height(list_height)
                 .show(ui, |ui| {
@@ -35,32 +36,33 @@ pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     }
                 });
             ui.add_space(6.0);
-            divider(ui, theme);
-            ui.add_space(6.0);
             draw_status_trigger(ui, theme, state);
         });
 }
 
 fn draw_search_bar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     Frame::NONE
-        .fill(theme.card)
-        .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(CornerRadius::same(15))
-        .inner_margin(Margin::symmetric(10, 5))
+        .fill(theme.tile_bg)
+        .corner_radius(CornerRadius::same(9))
+        .inner_margin(Margin::symmetric(9, 5))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.set_height(20.0);
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                draw_icon(ui.painter(), icon_rect, IconKind::Search, theme.muted);
+                ui.add_space(4.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut state.search_query)
                         .hint_text("Search")
                         .frame(Frame::NONE)
-                        .desired_width(ui.available_width() - 22.0),
+                        .desired_width(ui.available_width() - 20.0),
                 );
                 if !state.search_query.is_empty()
                     && ui
                         .add(
                             egui::Button::new(RichText::new("x").size(12.0).color(theme.muted))
-                                .frame(false),
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
@@ -91,8 +93,11 @@ fn draw_search_results(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 fn draw_grouped_sections(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     for (label, sections) in Section::groups() {
         if let Some(title) = label {
-            ui.add_space(10.0);
-            ui.label(RichText::new(*title).size(11.0).strong().color(theme.muted));
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(RichText::new(*title).size(11.5).strong().color(theme.muted));
+            });
             ui.add_space(4.0);
         }
         for &sec in *sections {
@@ -123,29 +128,36 @@ fn sidebar_row(
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     let fill = if active {
-        theme.active_row
+        theme.active_bg
     } else if resp.hovered() {
         theme.hover
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
 
+    let fg = if active { theme.active_fg } else { theme.text };
     let mut row_ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect.shrink2(Vec2::new(8.0, 4.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    icon_tile(&mut row_ui, theme, sec.accent(), sec.glyph());
-    row_ui.add_space(8.0);
-    row_ui.label(
-        RichText::new(sec.title())
-            .size(13.0)
-            .color(theme.text),
-    );
+    let (icon_rect, _) = row_ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+    let badge_bg = if active {
+        theme.active_fg.linear_multiply(0.16)
+    } else {
+        theme.active_bg
+    };
+    let badge_fg = theme.active_fg;
+    row_ui.painter().rect_filled(icon_rect, CornerRadius::same(6), badge_bg);
+    let inner = Rect::from_center_size(icon_rect.center(), Vec2::splat(14.0));
+    draw_icon(row_ui.painter(), inner, sec.icon(), badge_fg);
+    row_ui.add_space(9.0);
+    row_ui.label(RichText::new(sec.title()).size(13.0).color(fg));
     if let Some((tag, color)) = badge {
         row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(tag).size(10.5).strong().color(color));
+            let badge_fg = if active { fg } else { color };
+            ui.label(RichText::new(tag).size(10.5).strong().color(badge_fg));
         });
     }
     resp.clicked()
@@ -153,52 +165,80 @@ fn sidebar_row(
 
 fn draw_status_trigger(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let size = Vec2::new(ui.available_width(), LayoutMetrics::SIDEBAR_STATUS_HEIGHT);
-    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
-    resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let fill = if state.status_panel_open {
-        theme.active_row
-    } else if resp.hovered() {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+
+    let btn_center = egui::pos2(rect.right() - 20.0, rect.center().y);
+    let btn_rect = Rect::from_center_size(btn_center, Vec2::splat(26.0));
+    let btn_resp = ui.interact(btn_rect, egui::Id::unique("sidebar_toggle_agent"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+
+    let card_resp = ui.interact(rect, egui::Id::unique("sidebar_open_panel"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+
+    let fill = if state.status_panel_open || card_resp.hovered() {
         theme.hover
     } else {
         theme.card
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(14), fill);
     ui.painter()
-        .rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, theme.border), egui::StrokeKind::Inside);
+        .rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, theme.border), egui::StrokeKind::Inside);
 
     let dot_color = if state.capture.is_some() {
         theme.danger
-    } else if state.proxy_port > 0 {
+    } else if state.agent_running {
         theme.ok
     } else {
         theme.muted
     };
-    let dot_pos = egui::pos2(rect.left() + 14.0, rect.center().y);
-    ui.painter().circle_filled(dot_pos, 4.5, dot_color);
+    ui.painter().circle_filled(egui::pos2(rect.left() + 14.0, rect.top() + 18.0), 3.8, dot_color);
 
-    let model_text = if state.config.model.is_empty() {
-        state.current_provider().title
-    } else {
+    let title = if state.agent_running { "Running" } else { "Stopped" };
+    let sub = if state.bot_running {
+        "Telegram connected".to_string()
+    } else if !state.config.model.is_empty() {
         state.config.model.clone()
+    } else {
+        state.current_provider().title
     };
-    let sub = format!("RAM {} MB  |  {:?}", state.host_stats.available_mb, state.backend);
 
     ui.painter().text(
-        egui::pos2(rect.left() + 26.0, rect.top() + 17.0),
+        egui::pos2(rect.left() + 24.0, rect.top() + 18.0),
         Align2::LEFT_CENTER,
-        truncate_label(&model_text, 20),
+        title,
         egui::FontId::proportional(12.5),
         theme.text,
     );
     ui.painter().text(
-        egui::pos2(rect.left() + 26.0, rect.bottom() - 15.0),
+        egui::pos2(rect.left() + 24.0, rect.bottom() - 16.0),
         Align2::LEFT_CENTER,
-        truncate_label(&sub, 24),
-        egui::FontId::proportional(10.5),
+        truncate_label(&sub, 19),
+        egui::FontId::proportional(11.0),
         theme.muted,
     );
 
-    if resp.clicked() {
+    let btn_bg = if btn_resp.hovered() {
+        theme.active_bg.linear_multiply(0.85)
+    } else {
+        theme.tile_bg
+    };
+    let glyph_fg = if btn_resp.hovered() { theme.active_fg } else { theme.text };
+    ui.painter().circle_filled(btn_center, 12.0, btn_bg);
+    if state.agent_running {
+        let sq = Rect::from_center_size(btn_center, Vec2::splat(8.0));
+        ui.painter().rect_filled(sq, CornerRadius::same(2), glyph_fg);
+    } else {
+        let pts = vec![
+            egui::pos2(btn_center.x - 3.0, btn_center.y - 4.5),
+            egui::pos2(btn_center.x + 4.5, btn_center.y),
+            egui::pos2(btn_center.x - 3.0, btn_center.y + 4.5),
+        ];
+        ui.painter().add(egui::Shape::convex_polygon(pts, glyph_fg, Stroke::NONE));
+    }
+
+    if btn_resp.clicked() {
+        state.toggle_agent_running();
+    } else if card_resp.clicked() {
         state.status_panel_open = !state.status_panel_open;
     }
 }

@@ -10,8 +10,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Memory.accent(),
-        Section::Memory.glyph(),
+        Section::Memory.icon(),
         "Memory",
         "Embedded SQLite long-term facts without Java or Python background daemons",
     );

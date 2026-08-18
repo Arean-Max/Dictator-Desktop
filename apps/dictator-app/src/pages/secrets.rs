@@ -12,8 +12,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Secrets.accent(),
-        Section::Secrets.glyph(),
+        Section::Secrets.icon(),
         "Secrets",
         "Encrypted credential vault injected by host proxy and redacted from logs",
     );

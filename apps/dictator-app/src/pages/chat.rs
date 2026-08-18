@@ -9,8 +9,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Chat.accent(),
-        Section::Chat.glyph(),
+        Section::Chat.icon(),
         "Assistant",
         &format!(
             "Routed through 127.0.0.1:{} ({})",
@@ -57,7 +56,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     } else {
         for msg in &state.chat_messages {
             let is_user = msg.role == "user";
-            let fill = if is_user { theme.active_row } else { theme.card };
+            let fill = if is_user { theme.tile_bg } else { theme.card };
             Frame::NONE
                 .fill(fill)
                 .stroke(Stroke::new(1.0, theme.border))
