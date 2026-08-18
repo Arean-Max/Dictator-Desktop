@@ -9,8 +9,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Activity.accent(),
-        Section::Activity.glyph(),
+        Section::Activity.icon(),
         "Activity",
         "Redacted local audit log and execution history",
     );
