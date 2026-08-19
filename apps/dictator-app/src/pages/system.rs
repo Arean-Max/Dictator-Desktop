@@ -10,9 +10,8 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::System.accent(),
-        Section::System.glyph(),
-        "System",
+        Section::System.icon(),
+        Section::System.title(),
         "Typed host actions, desktop startup behavior, and safe browser launch",
     );
 

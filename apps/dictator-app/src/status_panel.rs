@@ -49,18 +49,24 @@ pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppS
 
 fn draw_panel_header(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     ui.horizontal(|ui| {
+        crate::icons::paint_neural_orb(ui, theme, state.anim_start.elapsed().as_secs_f32(), state.agent_running);
         ui.vertical(|ui| {
-            ui.label(RichText::new("Dictator Desktop").size(15.0).strong().color(theme.text));
-            let proxy_note = if state.proxy_port > 0 {
-                format!("Local Proxy 127.0.0.1:{}", state.proxy_port)
+            ui.add_space(10.0);
+            ui.label(RichText::new("Dictator").size(16.0).strong().color(theme.text));
+            let proxy_note = if state.agent_running && state.proxy_port > 0 {
+                format!("Running  |  127.0.0.1:{}", state.proxy_port)
             } else {
-                "Proxy offline".into()
+                "Stopped".into()
             };
             ui.label(RichText::new(proxy_note).size(11.5).color(theme.muted));
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
             if ui
-                .add(egui::Button::new(RichText::new("x").size(13.0).color(theme.muted)).frame(false))
+                .add(
+                    egui::Button::new(RichText::new("x").size(13.0).color(theme.muted))
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE),
+                )
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .clicked()
             {

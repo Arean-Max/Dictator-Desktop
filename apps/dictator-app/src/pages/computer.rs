@@ -10,8 +10,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Computer.accent(),
-        Section::Computer.glyph(),
+        Section::Computer.icon(),
         "Computer",
         "Host memory usage, sandbox isolation, and workspace execution",
     );
