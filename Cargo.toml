@@ -43,7 +43,7 @@ egui = "0.38"
 
 [profile.release]
 codegen-units = 1
-lto = "fat"
+lto = "thin"
 opt-level = "z"
 panic = "abort"
 strip = true
