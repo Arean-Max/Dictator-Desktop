@@ -10,8 +10,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Dictation.accent(),
-        Section::Dictation.glyph(),
+        Section::Dictation.icon(),
         "Dictation",
         "Lazy zero-idle-RAM microphone capture and offline Whisper transcription",
     );
