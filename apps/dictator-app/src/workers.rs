@@ -432,6 +432,28 @@ impl AppState {
         self.bot_username = None;
     }
 
+    pub fn toggle_agent_running(&mut self) {
+        if self.agent_running {
+            self.agent_running = false;
+            self.stop_telegram_bot();
+            self.llama_server.lock().unwrap_or_else(|e| e.into_inner()).stop();
+            if let Some(handle) = self.proxy_handle.take() {
+                handle.abort();
+            }
+            self.proxy_port = 0;
+            self.record_activity("agent", "ok", "stopped local agent");
+            self.notice = Some("Agent stopped".into());
+        } else {
+            self.agent_running = true;
+            self.restart_proxy();
+            if self.telegram.policy.enabled && self.read_vault_secret("TELEGRAM_BOT_TOKEN").is_some() {
+                self.start_telegram_bot();
+            }
+            self.record_activity("agent", "ok", "started local agent");
+            self.notice = Some("Agent running".into());
+        }
+    }
+
     pub fn tick(&mut self) {
         while let Ok(ev) = self.rx.try_recv() {
             self.handle_event(ev);

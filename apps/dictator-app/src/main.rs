@@ -2,6 +2,7 @@
 
 mod app;
 mod dot_scope_view;
+mod icons;
 mod pages;
 mod section;
 mod sidebar;

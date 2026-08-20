@@ -53,6 +53,7 @@ impl eframe::App for DictatorApp {
         status_panel::draw_status_panel(&ctx, theme, &mut self.state);
 
         self.state.last_frame = Instant::now();
+        let orb_anim = self.state.section == crate::section::Section::Home && self.state.agent_running;
         let active_work = self.state.capture.is_some()
             || self.state.hf_download.is_some()
             || self.state.hf_searching
@@ -61,6 +62,8 @@ impl eframe::App for DictatorApp {
             || self.state.sandbox_running;
         if active_work {
             ctx.request_repaint_after(Duration::from_millis(16));
+        } else if orb_anim {
+            ctx.request_repaint_after(Duration::from_millis(45));
         } else {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
