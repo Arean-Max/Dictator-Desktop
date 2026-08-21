@@ -77,8 +77,8 @@ impl Default for HarnessConfig {
             auto_unload_idle_secs: 300,
             tray_only_on_close: true,
             launch_at_login: false,
-            theme: ThemeMode::System,
-            language: UiLanguage::En,
+            theme: ThemeMode::Light,
+            language: UiLanguage::Ru,
             dictation_hotkey: "Alt".into(),
             whisper_model: "tiny".into(),
         }
