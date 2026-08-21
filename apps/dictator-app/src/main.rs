@@ -3,6 +3,7 @@
 mod app;
 mod dot_scope_view;
 mod icons;
+mod l10n;
 mod pages;
 mod section;
 mod sidebar;
