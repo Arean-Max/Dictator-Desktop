@@ -1,4 +1,7 @@
+use dictator_core::UiLanguage;
+
 use crate::icons::IconKind;
+use crate::l10n::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
@@ -17,20 +20,20 @@ pub enum Section {
 }
 
 impl Section {
-    pub fn title(self) -> &'static str {
+    pub fn title(self, lang: UiLanguage) -> &'static str {
         match self {
-            Self::Home => "Home",
-            Self::Dictation => "Dictation",
-            Self::Model => "Model",
-            Self::Computer => "Computer",
-            Self::Plugins => "Plugins",
-            Self::Memory => "Memory",
+            Self::Home => tr(lang, "Главная", "Home"),
+            Self::Dictation => tr(lang, "Диктовка", "Dictation"),
+            Self::Model => tr(lang, "Модель", "Model"),
+            Self::Computer => tr(lang, "Компьютер", "Computer"),
+            Self::Plugins => tr(lang, "Плагины", "Plugins"),
+            Self::Memory => tr(lang, "Память", "Memory"),
             Self::Telegram => "Telegram",
             Self::System => system_title(),
-            Self::Secrets => "Secrets",
-            Self::Privacy => "Privacy",
-            Self::Activity => "Activity",
-            Self::Chat => "Assistant",
+            Self::Secrets => tr(lang, "Секреты", "Secrets"),
+            Self::Privacy => tr(lang, "Приватность", "Privacy"),
+            Self::Activity => tr(lang, "Активность", "Activity"),
+            Self::Chat => tr(lang, "Ассистент", "Assistant"),
         }
     }
 
@@ -51,12 +54,11 @@ impl Section {
         }
     }
 
-    pub fn groups() -> &'static [(Option<&'static str>, &'static [Section])] {
+    pub fn groups() -> &'static [(Option<(&'static str, &'static str)>, &'static [Section])] {
         &[
             (None, &[Section::Home, Section::Dictation]),
-            (Some("Agent"), &[Section::Model, Section::Computer, Section::Plugins, Section::Memory]),
-            (Some("Permissions"), &[Section::Telegram, Section::System, Section::Secrets]),
-            (Some("Other"), &[Section::Privacy, Section::Activity, Section::Chat]),
+            (Some(("Агент", "Agent")), &[Section::Model, Section::Computer, Section::Plugins, Section::Memory]),
+            (Some(("Разрешения", "Permissions")), &[Section::Telegram, Section::System, Section::Secrets]),
         ]
     }
 }
@@ -71,28 +73,30 @@ fn system_title() -> &'static str {
     }
 }
 
-pub fn search_sections(query: &str) -> Vec<(Section, &'static str)> {
-    let q = query.trim().to_ascii_lowercase();
+pub fn search_sections(query: &str, lang: UiLanguage) -> Vec<(Section, &'static str)> {
+    let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
     }
     let items = [
-        (Section::Home, "Home setup status tray launch theme appearance"),
-        (Section::Dictation, "Dictation voice shortcut whisper microphone"),
-        (Section::Chat, "Assistant chat local ai prompt"),
-        (Section::Model, "Model huggingface gguf ollama lmstudio llamacpp tokens"),
-        (Section::Computer, "Computer sandbox bwrap podman docker ram memory"),
-        (Section::Plugins, "Plugins mcp tools extensions"),
-        (Section::Memory, "Memory sqlite facts remember forget"),
-        (Section::Telegram, "Telegram botfather pair permissions blocked chats"),
-        (Section::System, "System linux windows host scripts permissions"),
-        (Section::Secrets, "Secrets vault encrypted api key token"),
-        (Section::Privacy, "Privacy telemetry zero lockdown security"),
-        (Section::Activity, "Activity journal log audit"),
+        (Section::Home, "Home Главная setup status tray theme тема язык"),
+        (Section::Dictation, "Dictation Диктовка voice shortcut whisper голос клавиша"),
+        (Section::Model, "Model Модель huggingface gguf ollama lmstudio llamacpp нейросеть"),
+        (Section::Computer, "Computer Компьютер sandbox bwrap podman docker ram cpu terminal цп память терминал"),
+        (Section::Plugins, "Plugins Плагины mcp tools расширения приложения сервисы"),
+        (Section::Memory, "Memory Память sqlite facts remember forget факты"),
+        (Section::Telegram, "Telegram Телеграм botfather pair permissions blocked chats бот"),
+        (Section::System, "System linux windows host scripts система автозапуск"),
+        (Section::Secrets, "Secrets Секреты vault encrypted api key token хранилище ключ"),
+        (Section::Privacy, "Privacy Приватность telemetry zero lockdown security телеметрия"),
+        (Section::Activity, "Activity Активность journal log audit журнал"),
+        (Section::Chat, "Assistant Ассистент chat Чат local ai prompt"),
     ];
     items
         .into_iter()
-        .filter(|(sec, kw)| sec.title().to_ascii_lowercase().contains(&q) || kw.contains(&q))
+        .filter(|(sec, kw)| {
+            sec.title(lang).to_lowercase().contains(&q) || kw.to_lowercase().contains(&q)
+        })
         .collect()
 }
 
@@ -102,13 +106,16 @@ mod tests {
 
     #[test]
     fn search_finds_model_and_telegram_sections() {
-        let hf = search_sections("huggingface");
+        let hf = search_sections("huggingface", UiLanguage::Ru);
         assert_eq!(hf.first().map(|x| x.0), Some(Section::Model));
 
-        let bot = search_sections("botfather");
+        let bot = search_sections("botfather", UiLanguage::En);
         assert_eq!(bot.first().map(|x| x.0), Some(Section::Telegram));
 
-        assert!(search_sections("   ").is_empty());
-        assert!(search_sections("nonexistent_xyz").is_empty());
+        let ru = search_sections("диктовка", UiLanguage::Ru);
+        assert_eq!(ru.first().map(|x| x.0), Some(Section::Dictation));
+
+        assert!(search_sections("   ", UiLanguage::Ru).is_empty());
+        assert!(search_sections("nonexistent_xyz", UiLanguage::Ru).is_empty());
     }
 }

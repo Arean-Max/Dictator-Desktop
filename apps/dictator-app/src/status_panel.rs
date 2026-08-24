@@ -5,6 +5,7 @@ use eframe::egui::{
 };
 
 use crate::dot_scope_view::paint_dot_scope;
+use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
@@ -48,15 +49,16 @@ pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppS
 }
 
 fn draw_panel_header(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
     ui.horizontal(|ui| {
         crate::icons::paint_neural_orb(ui, theme, state.anim_start.elapsed().as_secs_f32(), state.agent_running);
         ui.vertical(|ui| {
             ui.add_space(10.0);
             ui.label(RichText::new("Dictator").size(16.0).strong().color(theme.text));
             let proxy_note = if state.agent_running && state.proxy_port > 0 {
-                format!("Running  |  127.0.0.1:{}", state.proxy_port)
+                format!("{}  |  127.0.0.1:{}", tr(lang, "Работает", "Running"), state.proxy_port)
             } else {
-                "Stopped".into()
+                tr(lang, "Остановлен", "Stopped").into()
             };
             ui.label(RichText::new(proxy_note).size(11.5).color(theme.muted));
         });
@@ -85,36 +87,41 @@ fn draw_panel_header(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 }
 
 fn draw_tile_grid(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
     let model_val = if state.config.model.is_empty() {
         state.current_provider().title
     } else {
         state.config.model.clone()
     };
-    let dict_val = if state.capture.is_some() { "Recording" } else { "Ready" };
+    let dict_val = if state.capture.is_some() {
+        tr(lang, "Запись", "Recording")
+    } else {
+        tr(lang, "Готово", "Ready")
+    };
     let bot_val = match &state.bot_username {
         Some(name) if state.bot_running => format!("@{name}"),
-        _ => "Disconnected".into(),
+        _ => tr(lang, "Отключён", "Disconnected").into(),
     };
     let ram_val = format!("{} / {} MB", state.host_stats.available_mb, state.host_stats.total_mb);
 
     ui.columns(2, |cols| {
-        if status_tile(&mut cols[0], theme, "Model", &model_val, theme.ok) {
+        if status_tile(&mut cols[0], theme, tr(lang, "Модель", "Model"), &model_val, theme.ok) {
             state.section = Section::Model;
             state.status_panel_open = false;
         }
         let dict_tint = if state.capture.is_some() { theme.danger } else { theme.muted };
-        if status_tile(&mut cols[1], theme, "Dictation", dict_val, dict_tint) {
+        if status_tile(&mut cols[1], theme, tr(lang, "Диктовка", "Dictation"), dict_val, dict_tint) {
             state.toggle_dictation();
         }
     });
     ui.add_space(6.0);
     ui.columns(2, |cols| {
         let bot_tint = if state.bot_running { theme.ok } else { theme.muted };
-        if status_tile(&mut cols[0], theme, "Telegram Bot", &bot_val, bot_tint) {
+        if status_tile(&mut cols[0], theme, "Telegram", &bot_val, bot_tint) {
             state.section = Section::Telegram;
             state.status_panel_open = false;
         }
-        if status_tile(&mut cols[1], theme, "Free RAM", &ram_val, theme.text) {
+        if status_tile(&mut cols[1], theme, tr(lang, "Свободно ОЗУ", "Free RAM"), &ram_val, theme.text) {
             state.section = Section::Computer;
             state.status_panel_open = false;
         }
@@ -148,27 +155,36 @@ fn status_tile(ui: &mut Ui, theme: MonoTheme, label: &str, value: &str, dot: Col
 }
 
 fn draw_action_rows(ctx: &egui::Context, ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
-    if panel_row(ui, theme, "Open Assistant", false) {
+    let lang = state.config.language;
+    if panel_row(ui, theme, tr(lang, "Открыть ассистента", "Open Assistant"), false) {
         state.section = Section::Chat;
         state.status_panel_open = false;
     }
-    if panel_row(ui, theme, "Browse Hugging Face GGUF", false) {
+    if panel_row(ui, theme, tr(lang, "Модели Hugging Face", "Hugging Face Hub"), false) {
+        state.model_show_add = true;
         state.section = Section::Model;
         state.status_panel_open = false;
     }
-    let theme_label = match state.config.theme {
-        ThemeMode::System => "Appearance: System",
-        ThemeMode::Dark => "Appearance: Dark",
-        ThemeMode::Light => "Appearance: Light",
+    if panel_row(ui, theme, tr(lang, "Приватность и Lockdown", "Privacy & Lockdown"), false) {
+        state.section = Section::Privacy;
+        state.status_panel_open = false;
+    }
+    let theme_label = match (lang, state.config.theme) {
+        (dictator_core::UiLanguage::Ru, ThemeMode::Light) => "Тема: Светлая",
+        (dictator_core::UiLanguage::Ru, ThemeMode::Dark) => "Тема: Тёмная",
+        (dictator_core::UiLanguage::Ru, ThemeMode::System) => "Тема: Авто",
+        (dictator_core::UiLanguage::En, ThemeMode::Light) => "Theme: Light",
+        (dictator_core::UiLanguage::En, ThemeMode::Dark) => "Theme: Dark",
+        (dictator_core::UiLanguage::En, ThemeMode::System) => "Theme: System",
     };
     if panel_row(ui, theme, theme_label, false) {
         state.config.theme = match state.config.theme {
-            ThemeMode::System => ThemeMode::Dark,
-            ThemeMode::Dark => ThemeMode::Light,
-            ThemeMode::Light => ThemeMode::System,
+            ThemeMode::Light => ThemeMode::Dark,
+            ThemeMode::Dark => ThemeMode::System,
+            ThemeMode::System => ThemeMode::Light,
         };
     }
-    if panel_row(ui, theme, "Quit Dictator", true) {
+    if panel_row(ui, theme, tr(lang, "Выйти из Dictator", "Quit Dictator"), true) {
         state.hide_to_tray = true;
         state.stop_telegram_bot();
         state.llama_server.lock().unwrap_or_else(|e| e.into_inner()).stop();
