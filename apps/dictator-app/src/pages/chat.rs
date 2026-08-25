@@ -1,18 +1,20 @@
 use eframe::egui::{self, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 
+use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{card_frame, note, page_header, pill_button};
+use crate::widgets::{card_frame, note, page_header, pill_button, primary_pill_button};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
     page_header(
         ui,
         theme,
         Section::Chat.icon(),
-        "Assistant",
+        tr(lang, "Ассистент", "Assistant"),
         &format!(
-            "Routed through 127.0.0.1:{} ({})",
+            "127.0.0.1:{} ({})",
             state.proxy_port,
             if state.config.model.is_empty() {
                 state.current_provider().title
@@ -27,7 +29,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(err).size(12.0).color(theme.danger));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if pill_button(ui, theme, "Check Model", false, true).clicked() {
+                    if pill_button(ui, theme, tr(lang, "Проверить модель", "Check Model"), false, true).clicked() {
                         state.section = Section::Model;
                     }
                 });
@@ -38,13 +40,13 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
     if state.chat_messages.is_empty() {
         card_frame(theme).show(ui, |ui| {
-            ui.label(RichText::new("Ready for private local inference").size(13.5).strong().color(theme.text));
-            note(ui, theme, "All prompts pass through the localhost proxy with automatic secret scrubbing and quota limits.");
+            ui.label(RichText::new(tr(lang, "Локальный чат через политику безопасности", "Private local inference ready")).size(13.5).strong().color(theme.text));
+            note(ui, theme, tr(lang, "Все запросы проходят через локальный прокси со скраббингом секретов и дневным лимитом.", "Prompts pass through the localhost proxy with secret scrubbing and quota limits."));
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 for prompt in [
-                    "Summarize system status briefly",
-                    "List 3 ways to harden local agent sandboxes",
+                    tr(lang, "Кратко проверь статус системы", "Summarize system status briefly"),
+                    tr(lang, "3 совета по защите песочницы", "List 3 ways to harden local sandboxes"),
                 ] {
                     if pill_button(ui, theme, prompt, false, !state.chat_busy).clicked() {
                         state.chat_input = prompt.into();
@@ -64,7 +66,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    let who = if is_user { "You" } else { "Assistant" };
+                    let who = if is_user { tr(lang, "Вы", "You") } else { tr(lang, "Ассистент", "Assistant") };
                     ui.label(RichText::new(who).size(11.0).strong().color(theme.muted));
                     ui.label(RichText::new(&msg.content).size(13.0).color(theme.text));
                 });
@@ -73,7 +75,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     }
 
     if state.chat_busy {
-        note(ui, theme, "Generating response from model...");
+        note(ui, theme, tr(lang, "Модель формирует ответ...", "Generating response..."));
     }
 
     ui.add_space(8.0);
@@ -82,17 +84,17 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             let submit = ui
                 .add(
                     egui::TextEdit::singleline(&mut state.chat_input)
-                        .hint_text("Message assistant...")
+                        .hint_text(tr(lang, "Сообщение ассистенту...", "Message assistant..."))
                         .desired_width(ui.available_width() - 140.0),
                 )
                 .lost_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (submit || pill_button(ui, theme, "Send", false, !state.chat_busy && !state.chat_input.trim().is_empty()).clicked())
+            if (submit || primary_pill_button(ui, theme, tr(lang, "Отправить", "Send"), !state.chat_busy && !state.chat_input.trim().is_empty()).clicked())
                 && !state.chat_busy
             {
                 state.send_chat_message();
             }
-            if !state.chat_messages.is_empty() && pill_button(ui, theme, "Clear", true, !state.chat_busy).clicked() {
+            if !state.chat_messages.is_empty() && pill_button(ui, theme, tr(lang, "Очистить", "Clear"), true, !state.chat_busy).clicked() {
                 state.chat_messages.clear();
                 state.chat_error = None;
             }
