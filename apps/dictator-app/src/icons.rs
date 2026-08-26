@@ -18,6 +18,7 @@ pub enum IconKind {
     Activity,
     Search,
     Power,
+    Sun,
     Tray,
     Theme,
     Chevron,
@@ -31,6 +32,11 @@ pub enum IconKind {
     Disk,
     Check,
     KeyChip,
+    Gauge,
+    Claude,
+    OpenAi,
+    Ollama,
+    HuggingFace,
 }
 
 pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) {
@@ -183,6 +189,36 @@ pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) 
             let bar = Rect::from_center_size(pos2(c.x, win.bottom() - s * 0.22), vec2(s * 0.75, s * 0.14));
             painter.rect_filled(bar, CornerRadius::same(1), color);
         }
+        IconKind::Sun => {
+            painter.circle_filled(c, s * 0.27, color);
+            for i in 0..8 {
+                let a = (i as f32) * std::f32::consts::FRAC_PI_4;
+                painter.line_segment(
+                    [
+                        pos2(c.x + a.cos() * s * 0.44, c.y + a.sin() * s * 0.44),
+                        pos2(c.x + a.cos() * s * 0.68, c.y + a.sin() * s * 0.68),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        IconKind::Gauge => {
+            let n = 14usize;
+            let r = s * 0.60;
+            let start = std::f32::consts::PI * 0.80;
+            let span = std::f32::consts::PI * 1.40;
+            let mut pts = Vec::with_capacity(n + 1);
+            for i in 0..=n {
+                let a = start + (i as f32 / n as f32) * span;
+                pts.push(pos2(c.x + a.cos() * r, c.y + s * 0.06 + a.sin() * r));
+            }
+            painter.add(egui::Shape::line(pts, stroke));
+            painter.circle_filled(pos2(c.x, c.y + s * 0.14), s * 0.14, color);
+            painter.line_segment(
+                [pos2(c.x, c.y + s * 0.14), pos2(c.x + s * 0.36, c.y - s * 0.24)],
+                stroke,
+            );
+        }
         IconKind::Theme => {
             painter.circle_stroke(c, s * 0.54, stroke);
             let pts = vec![
@@ -260,15 +296,58 @@ pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) 
             ];
             painter.add(egui::Shape::line(pts, stroke));
         }
+        IconKind::Claude => {
+            for i in 0..8 {
+                let a = (i as f32) * std::f32::consts::FRAC_PI_4 + 0.18;
+                let inner = s * 0.18;
+                let outer = if i % 2 == 0 { s * 0.68 } else { s * 0.50 };
+                painter.line_segment(
+                    [
+                        pos2(c.x + a.cos() * inner, c.y + a.sin() * inner),
+                        pos2(c.x + a.cos() * outer, c.y + a.sin() * outer),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        IconKind::OpenAi => {
+            painter.circle_stroke(c, s * 0.26, stroke);
+            for i in 0..6 {
+                let a = (i as f32) * std::f32::consts::FRAC_PI_3;
+                let p = pos2(c.x + a.cos() * s * 0.38, c.y + a.sin() * s * 0.38);
+                painter.circle_stroke(p, s * 0.24, stroke);
+            }
+        }
+        IconKind::Ollama => {
+            let head = Rect::from_center_size(pos2(c.x, c.y + s * 0.14), vec2(s * 0.88, s * 0.84));
+            painter.rect_stroke(head, CornerRadius::same(4), stroke, egui::StrokeKind::Middle);
+            painter.line_segment([pos2(head.left() + s * 0.14, head.top()), pos2(c.x - s * 0.36, c.y - s * 0.66)], stroke);
+            painter.line_segment([pos2(c.x - s * 0.36, c.y - s * 0.66), pos2(c.x - s * 0.10, head.top())], stroke);
+            painter.line_segment([pos2(head.right() - s * 0.14, head.top()), pos2(c.x + s * 0.36, c.y - s * 0.66)], stroke);
+            painter.line_segment([pos2(c.x + s * 0.36, c.y - s * 0.66), pos2(c.x + s * 0.10, head.top())], stroke);
+            painter.circle_filled(pos2(c.x - s * 0.18, c.y + s * 0.08), s * 0.08, color);
+            painter.circle_filled(pos2(c.x + s * 0.18, c.y + s * 0.08), s * 0.08, color);
+        }
+        IconKind::HuggingFace => {
+            painter.circle_stroke(c, s * 0.58, stroke);
+            painter.circle_filled(pos2(c.x - s * 0.20, c.y - s * 0.12), s * 0.09, color);
+            painter.circle_filled(pos2(c.x + s * 0.20, c.y - s * 0.12), s * 0.09, color);
+            let smile = vec![
+                pos2(c.x - s * 0.24, c.y + s * 0.12),
+                pos2(c.x, c.y + s * 0.28),
+                pos2(c.x + s * 0.24, c.y + s * 0.12),
+            ];
+            painter.add(egui::Shape::line(smile, stroke));
+        }
     }
 }
 
 pub fn paint_neural_orb(ui: &mut egui::Ui, theme: MonoTheme, time: f32, active: bool) {
-    let size = Vec2::splat(78.0);
+    let size = Vec2::splat(88.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     let center = rect.center();
-    let max_r = 31.0;
-    let count = 110usize;
+    let max_r = 35.0;
+    let count = 135usize;
     let pointer = ui.ctx().pointer_hover_pos();
 
     for i in 0..count {
@@ -289,7 +368,7 @@ pub fn paint_neural_orb(ui: &mut egui::Ui, theme: MonoTheme, time: f32, active: 
             }
         }
         let edge_fade = (1.0 - radial / (max_r * 1.12)).clamp(0.18, 1.0);
-        let dot_r = if i % 7 == 0 { 2.05 } else if i % 3 == 0 { 1.45 } else { 0.95 };
+        let dot_r = if i % 7 == 0 { 2.0 } else if i % 3 == 0 { 1.4 } else { 0.9 };
         let alpha = (edge_fade * if active { 0.95 } else { 0.55 }).clamp(0.15, 1.0);
         ui.painter().circle_filled(p, dot_r, theme.text.linear_multiply(alpha));
     }
