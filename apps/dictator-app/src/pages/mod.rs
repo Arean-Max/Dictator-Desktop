@@ -12,12 +12,13 @@ pub mod system;
 pub mod telegram;
 
 use dictator_core::LayoutMetrics;
-use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Frame, Margin, RichText, Stroke, Ui};
+use eframe::egui::{self, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 
+use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{card_frame, page_column, pill_button};
+use crate::widgets::{card_frame, page_column, pill_button, primary_pill_button};
 
 pub fn draw_active_page(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     egui::CentralPanel::default()
@@ -47,6 +48,7 @@ pub fn draw_active_page(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 }
 
 fn draw_banner(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
     let (msg, tint, is_err) = if let Some(err) = &state.error {
         (err.clone(), theme.danger, true)
     } else if let Some(note) = &state.notice {
@@ -64,11 +66,7 @@ fn draw_banner(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(msg).size(12.5).color(theme.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::new(RichText::new("Dismiss").size(11.5).color(theme.muted)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE))
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
+                    if pill_button(ui, theme, tr(lang, "Скрыть", "Dismiss"), false, true).clicked() {
                         if is_err {
                             state.error = None;
                         } else {
@@ -85,17 +83,22 @@ pub fn vault_unlock_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) ->
     if unlocked {
         return true;
     }
+    let lang = state.config.language;
     card_frame(theme).show(ui, |ui| {
         let heading = if state.vault_has_file {
-            "Unlock Encrypted Secret Vault"
+            tr(lang, "Разблокировать зашифрованное хранилище", "Unlock Encrypted Secret Vault")
         } else {
-            "Create Encrypted Vault Passphrase"
+            tr(lang, "Задать мастер-пароль хранилища", "Create Encrypted Vault Passphrase")
         };
         ui.label(RichText::new(heading).size(13.5).strong().color(theme.text));
         ui.label(
-            RichText::new("Secrets are encrypted on disk with Argon2 + XChaCha20-Poly1305 (0600).")
-                .size(11.5)
-                .color(theme.muted),
+            RichText::new(tr(
+                lang,
+                "Секреты шифруются алгоритмом Argon2 + XChaCha20-Poly1305 (0600).",
+                "Secrets are encrypted on disk with Argon2 + XChaCha20-Poly1305 (0600).",
+            ))
+            .size(11.5)
+            .color(theme.muted),
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -103,12 +106,12 @@ pub fn vault_unlock_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) ->
                 .add(
                     egui::TextEdit::singleline(&mut *state.vault_pass_input)
                         .password(true)
-                        .hint_text("Minimum 8 characters")
+                        .hint_text(tr(lang, "Минимум 8 символов", "Minimum 8 characters"))
                         .desired_width(240.0),
                 )
                 .lost_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if enter || pill_button(ui, theme, "Unlock", false, true).clicked() {
+            if enter || primary_pill_button(ui, theme, tr(lang, "Открыть", "Unlock"), true).clicked() {
                 state.unlock_vault();
             }
         });
