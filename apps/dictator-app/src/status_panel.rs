@@ -33,10 +33,10 @@ pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppS
             Frame::NONE
                 .fill(theme.card)
                 .stroke(Stroke::new(1.0, theme.border))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(12))
+                .corner_radius(CornerRadius::same(16))
+                .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
-                    ui.set_width(304.0);
+                    ui.set_width(292.0);
                     draw_panel_header(ui, theme, state);
                     ui.add_space(10.0);
                     draw_tile_grid(ui, theme, state);
