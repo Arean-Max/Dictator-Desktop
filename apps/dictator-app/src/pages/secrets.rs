@@ -2,12 +2,13 @@ use dictator_vault::SecretVault;
 use eframe::egui::{self, RichText, Ui};
 use zeroize::Zeroizing;
 
+use crate::icons::IconKind;
 use crate::l10n::tr;
 use crate::pages::vault_unlock_card;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, divider, note, page_header, pill_button, primary_pill_button, setting_row};
+use crate::widgets::{caption, card_frame, inset_divider, note, page_header, pill_button, primary_pill_button, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -84,12 +85,12 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         }
         for (idx, name) in names.iter().enumerate() {
             if idx > 0 {
-                divider(ui, theme);
+                inset_divider(ui, theme, 36.0);
             }
             setting_row(
                 ui,
                 theme,
-                None,
+                Some(IconKind::Secrets),
                 name,
                 Some(tr(lang, "Зашифровано (вырезается из логов и ответов ИИ)", "Encrypted (redacted from model output)")),
                 |ui| {

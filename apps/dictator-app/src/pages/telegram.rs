@@ -2,12 +2,16 @@ use dictator_guard::ActionRule;
 use eframe::egui::{self, RichText, Ui};
 use zeroize::Zeroizing;
 
+use crate::icons::IconKind;
 use crate::l10n::tr;
 use crate::pages::vault_unlock_card;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, divider, mono_switch, note, page_header, pill_button, primary_pill_button, segmented_tabs, setting_row};
+use crate::widgets::{
+    caption, card_frame, choice_tabs, inset_divider, mono_switch, note, page_header, pill_button,
+    primary_pill_button, setting_row,
+};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -51,7 +55,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             tr(lang, "Токен @BotFather не задан", "No @BotFather token saved").into()
         };
 
-        setting_row(ui, theme, None, "Bot API", Some(&status_label), |ui| {
+        setting_row(ui, theme, Some(IconKind::Telegram), "Bot API", Some(&status_label), |ui| {
             if state.bot_running {
                 if pill_button(ui, theme, tr(lang, "Отключить", "Stop"), true, true).clicked() {
                     state.stop_telegram_bot();
@@ -60,7 +64,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 state.start_telegram_bot();
             }
         });
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         ui.horizontal(|ui| {
             ui.add(
@@ -134,7 +138,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         setting_row(
             ui,
             theme,
-            None,
+            Some(IconKind::Telegram),
             tr(lang, "Разрешить команды владельца", "Allow paired owner commands"),
             Some(tr(lang, "Группы, боты, пересылки и правки всегда отклоняются", "Non-private chats, bots, forwards and edits are dropped")),
             |ui| {
@@ -143,14 +147,14 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             },
         );
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         let full_note = if state.telegram.policy.full_access {
             tr(lang, "Недеструктивные действия выполняются автоматически", "Non-destructive actions run automatically")
         } else {
             tr(lang, "Безопасный режим: спрашивать подтверждение", "Safe mode: ask confirmation first")
         };
-        setting_row(ui, theme, None, tr(lang, "Полный доступ (кроме удаления)", "Full Access (non-destructive)"), Some(full_note), |ui| {
+        setting_row(ui, theme, Some(IconKind::Secrets), tr(lang, "Полный доступ (кроме удаления)", "Full Access (non-destructive)"), Some(full_note), |ui| {
             if state.telegram.policy.full_access {
                 if pill_button(ui, theme, tr(lang, "Отключить", "Disable"), false, true).clicked() {
                     state.telegram.policy.full_access = false;
@@ -171,7 +175,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 state.full_access_confirm = true;
             }
         });
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         let rule_labels = match lang {
             dictator_core::UiLanguage::Ru => ["Всегда", "Спросить", "Никогда"],
@@ -197,7 +201,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 ActionRule::Never => 2,
             };
             setting_row(ui, theme, None, label, None, |ui| {
-                if segmented_tabs(ui, theme, &rule_labels, &mut idx) {
+                if choice_tabs(ui, theme, &rule_labels, &mut idx) {
                     let next = match idx {
                         0 => ActionRule::Allow,
                         2 => ActionRule::Never,

@@ -1,10 +1,11 @@
 use eframe::egui::{RichText, Ui};
 
+use crate::icons::IconKind;
 use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, divider, mono_switch, page_header, pill_button, setting_row};
+use crate::widgets::{caption, card_frame, inset_divider, mono_switch, page_header, pill_button, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -44,9 +45,9 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .enumerate()
         {
             if idx > 0 {
-                divider(ui, theme);
+                inset_divider(ui, theme, 36.0);
             }
-            setting_row(ui, theme, None, label, Some(detail), |ui| {
+            setting_row(ui, theme, Some(IconKind::Privacy), label, Some(detail), |ui| {
                 ui.label(RichText::new(val).size(12.0).strong().color(theme.ok));
             });
         }
@@ -57,14 +58,14 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         setting_row(
             ui,
             theme,
-            None,
+            Some(IconKind::Privacy),
             tr(lang, "Включить режим Lockdown", "Enable Emergency Lockdown"),
             Some(tr(lang, "Переводит все автоматические разрешения Allow обратно в Ask", "Forces all Telegram and host Allow rules back to confirmation")),
             |ui| {
                 mono_switch(ui, theme, &mut state.config.lockdown, true);
             },
         );
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         if state.config.lockdown {
             ui.label(
@@ -73,13 +74,13 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     .strong()
                     .color(theme.danger),
             );
-            divider(ui, theme);
+            inset_divider(ui, theme, 0.0);
         }
 
         setting_row(
             ui,
             theme,
-            None,
+            Some(IconKind::Power),
             tr(lang, "Быстрая жёсткая блокировка", "Quick Safe Reset"),
             Some(tr(lang, "Выключает интернет в песочнице, останавливает бота и запирает хранилище", "Disables internet access, stops Telegram bot, locks vault")),
             |ui| {
