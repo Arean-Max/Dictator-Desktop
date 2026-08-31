@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use dictator_core::ThemeMode;
 use eframe::egui;
 
+use crate::fonts;
 use crate::pages;
 use crate::sidebar;
 use crate::state::AppState;
@@ -11,13 +12,14 @@ use crate::theme::MonoTheme;
 use crate::tray;
 
 pub struct DictatorApp {
-    state: AppState,
+    pub state: AppState,
     active_dark: bool,
     last_autostart: bool,
 }
 
 impl DictatorApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        fonts::install(&cc.egui_ctx);
         let state = AppState::bootstrap();
         let active_dark = resolve_dark(&cc.egui_ctx, state.config.theme);
         MonoTheme::from_dark(active_dark).apply(&cc.egui_ctx);
@@ -28,10 +30,8 @@ impl DictatorApp {
             last_autostart,
         }
     }
-}
 
-impl eframe::App for DictatorApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         tray::handle_close_behavior(&ctx, &mut self.state);
         self.state.tick();
@@ -67,6 +67,12 @@ impl eframe::App for DictatorApp {
         } else {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+    }
+}
+
+impl eframe::App for DictatorApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.render_ui(ui);
     }
 }
 
