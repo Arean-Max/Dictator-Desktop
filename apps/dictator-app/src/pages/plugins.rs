@@ -7,8 +7,8 @@ use crate::section::Section;
 use crate::state::{AppState, CustomMcpServer};
 use crate::theme::MonoTheme;
 use crate::widgets::{
-    caption, card_frame, inset_divider, mono_switch, note, page_header, pill_button,
-    primary_pill_button, segmented_tabs, setting_row,
+    bold_text, caption, card, inset_divider, mono_switch, note, page_header, pill_button,
+    primary_pill_button, reg_text, segmented_tabs, setting_row,
 };
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -48,6 +48,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 6))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
                 draw_icon(ui.painter(), icon_rect, IconKind::Search, theme.muted);
@@ -70,7 +71,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let q = state.plugins_query.trim().to_lowercase();
 
     caption(ui, theme, tr(lang, "На этом компьютере", "On This Computer"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         let mut count = 0usize;
         let mut plugin_dirty = false;
         for plugin in &mut state.plugins {
@@ -79,9 +80,11 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             {
                 continue;
             }
+            let (title, summary) = plugin_l10n(lang, plugin.id, plugin.title, plugin.summary);
             if !q.is_empty()
+                && !title.to_lowercase().contains(&q)
+                && !summary.to_lowercase().contains(&q)
                 && !plugin.title.to_lowercase().contains(&q)
-                && !plugin.summary.to_lowercase().contains(&q)
             {
                 continue;
             }
@@ -97,7 +100,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 "sqlite-memory" => IconKind::Memory,
                 _ => IconKind::Plugins,
             };
-            setting_row(ui, theme, Some(icon), plugin.title, Some(plugin.summary), |ui| {
+            setting_row(ui, theme, Some(icon), title, Some(summary), |ui| {
                 if mono_switch(ui, theme, &mut plugin.enabled, true).changed() {
                     plugin_dirty = true;
                 }
@@ -111,8 +114,8 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         }
     });
 
-    caption(ui, theme, tr(lang, "Онлайн-приложения", "Connected Runtimes"));
-    card_frame(theme).show(ui, |ui| {
+    caption(ui, theme, tr(lang, "Онлайн-приложения", "Connected Apps"));
+    card(ui, theme, |ui| {
         let hf_ready = state.local_models.iter().any(|m| !m.is_speech);
         let tg_ready = state.bot_running || state.telegram.owner.is_some();
         setting_row(
@@ -150,10 +153,33 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             },
         );
+
+        for (slug, title, sub, icon) in [
+            ("notion", "Notion", tr(lang, "Страницы и базы данных (через локальный MCP)", "Pages and databases via local MCP"), IconKind::Notion),
+            ("linear", "Linear", tr(lang, "Задачи, проекты и циклы (через локальный MCP)", "Issues, projects, and cycles via local MCP"), IconKind::Linear),
+            ("github", "GitHub", tr(lang, "Репозитории, PR и issues (через локальный MCP)", "Repositories, PRs, and issues via local MCP"), IconKind::GitHub),
+        ] {
+            if !q.is_empty() && !title.to_lowercase().contains(&q) && !sub.to_lowercase().contains(&q) {
+                continue;
+            }
+            inset_divider(ui, theme, 36.0);
+            let linked = state.mcp_servers.iter().any(|m| m.name.eq_ignore_ascii_case(slug) && m.enabled);
+            setting_row(ui, theme, Some(icon), title, Some(sub), |ui| {
+                if linked {
+                    if pill_button(ui, theme, tr(lang, "✓ Подключено", "✓ Connected"), false, true).clicked() {
+                        state.plugins_connect_id = None;
+                    }
+                } else if primary_pill_button(ui, theme, tr(lang, "Подключить", "Connect"), true).clicked() {
+                    state.mcp_name_input = slug.to_string();
+                    state.mcp_url_input = format!("http://127.0.0.1:9000/{slug}/mcp");
+                    state.plugins_connect_id = Some(slug.to_string());
+                }
+            });
+        }
     });
 
     caption(ui, theme, tr(lang, "Локальные MCP-серверы", "Custom Local MCP Endpoints"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut state.mcp_name_input)
@@ -182,6 +208,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     });
                     state.mcp_name_input.clear();
                     state.mcp_url_input.clear();
+                    state.plugins_connect_id = None;
                     state.save_mcp_servers();
                 } else {
                     state.error = Some(tr(lang, "MCP URL должен указывать на локальный хост", "MCP URL must point to a local host").into());
@@ -191,7 +218,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         inset_divider(ui, theme, 0.0);
 
         if state.mcp_servers.is_empty() {
-            note(ui, theme, tr(lang, "Сторонние MCP-серверы не добавлены. Stdio MCP доступен через `dictator mcp`.", "No custom MCP servers added. Built-in stdio MCP runs via `dictator mcp`."));
+            ui.label(reg_text(tr(lang, "Сторонние MCP-серверы не добавлены. Stdio MCP доступен через `dictator mcp`.", "No custom MCP servers added. Built-in stdio MCP runs via `dictator mcp`."), 11.5, theme.muted));
         } else {
             let mut remove_idx = None;
             let mut dirty = false;
@@ -200,11 +227,12 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     inset_divider(ui, theme, 0.0);
                 }
                 setting_row(ui, theme, None, &srv.name, Some(&srv.url), |ui| {
-                    if pill_button(ui, theme, tr(lang, "Удалить", "Remove"), true, true).clicked() {
-                        remove_idx = Some(idx);
-                    }
                     if mono_switch(ui, theme, &mut srv.enabled, true).changed() {
                         dirty = true;
+                    }
+                    ui.add_space(6.0);
+                    if pill_button(ui, theme, tr(lang, "Удалить", "Remove"), true, true).clicked() {
+                        remove_idx = Some(idx);
                     }
                 });
             }
@@ -216,5 +244,26 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 state.save_mcp_servers();
             }
         }
+        let _ = bold_text("", 12.0, theme.text);
     });
+}
+
+fn plugin_l10n<'a>(
+    lang: dictator_core::UiLanguage,
+    id: &str,
+    en_title: &'a str,
+    en_sum: &'a str,
+) -> (&'a str, &'a str) {
+    if lang == dictator_core::UiLanguage::En {
+        return (en_title, en_sum);
+    }
+    match id {
+        "terminal" => ("Запуск сборок и тестов", "Изолированные команды оболочки в песочнице"),
+        "hf-hub" => ("Hugging Face GGUF", "Поиск и загрузка квантованных моделей с проверкой SHA-256"),
+        "whisper-local" => ("Локальный Whisper", "Офлайн-распознавание речи без отправки в облако"),
+        "telegram-bot" => ("Telegram Bot API", "Безопасный мост с привязкой владельца через @BotFather"),
+        "sqlite-memory" => ("Встроенная память SQLite", "Мгновенная память без JVM и Python-демонов"),
+        "mcp-bridge" => ("Локальный MCP-сокет", "Подключение локальных инструментов по JSON-RPC"),
+        _ => (en_title, en_sum),
+    }
 }

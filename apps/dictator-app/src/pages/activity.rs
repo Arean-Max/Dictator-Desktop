@@ -4,7 +4,7 @@ use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, divider, note, page_header, pill_button, segmented_tabs};
+use crate::widgets::{caption, card, inset_divider, note, page_header, pill_button, segmented_tabs};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -50,7 +50,7 @@ pub fn draw_embedded(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
     caption(ui, theme, tr(lang, "События", "Events"));
     let q = state.activity_filter.trim().to_ascii_lowercase();
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         if state.activity_tab == 0 {
             let filtered: Vec<_> = state
                 .activities
@@ -67,7 +67,7 @@ pub fn draw_embedded(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             }
             for (idx, entry) in filtered.iter().enumerate() {
                 if idx > 0 {
-                    divider(ui, theme);
+                    inset_divider(ui, theme, 0.0);
                 }
                 let ok_color = if entry.outcome == "ok" { theme.ok } else { theme.danger };
                 ui.horizontal(|ui| {

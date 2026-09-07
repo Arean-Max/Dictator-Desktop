@@ -1,12 +1,15 @@
 use dictator_core::{ThemeMode, UiLanguage};
-use eframe::egui::{self, CornerRadius, CursorIcon, Frame, Margin, RichText, Stroke, Ui, Vec2};
+use eframe::egui::{self, CornerRadius, CursorIcon, Frame, Margin, Stroke, Ui, Vec2};
 
 use crate::icons::{paint_neural_orb, IconKind};
 use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, choice_tabs, inset_divider, mono_switch, nav_row, note, pill_button, setting_row};
+use crate::widgets::{
+    bold_text, caption, card, choice_tabs, inset_divider, mono_switch, nav_row, note,
+    pill_button, reg_text, setting_row,
+};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -30,7 +33,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     );
 
     caption(ui, theme, tr(lang, "Статус", "Status"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         let tg_val = if state.bot_running {
             tr(lang, "Подключён", "Connected").to_string()
         } else if state.telegram.owner.is_some() {
@@ -70,7 +73,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 
     caption(ui, theme, tr(lang, "Настройки", "Settings"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         setting_row(
             ui,
             theme,
@@ -138,15 +141,16 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .fill(theme.hero_card)
         .stroke(Stroke::new(1.0, theme.border))
         .corner_radius(CornerRadius::same(18))
-        .inner_margin(Margin::symmetric(16, 16))
+        .inner_margin(Margin::symmetric(16, 14))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.set_min_height(90.0);
+                ui.set_min_height(88.0);
                 paint_neural_orb(ui, theme, elapsed, state.agent_running);
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("Dictator").size(24.0).strong().color(theme.text));
+                    ui.add_space(12.0);
+                    ui.label(bold_text("Dictator", 24.0, theme.text));
                     ui.add_space(6.0);
                     let status_text = if state.agent_running {
                         tr(lang, "Работает", "Running")
@@ -162,7 +166,7 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                             ui.horizontal(|ui| {
                                 let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
                                 ui.painter().circle_filled(dot_rect.center(), 3.6, dot_color);
-                                ui.label(RichText::new(status_text).size(12.0).color(theme.text));
+                                ui.label(bold_text(status_text, 12.0, theme.text));
                             });
                         });
                 });
@@ -170,7 +174,7 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let more = ui
                         .add(
-                            egui::Button::new(RichText::new("...").size(13.0).strong().color(theme.text))
+                            egui::Button::new(bold_text("...", 13.0, theme.text))
                                 .fill(theme.tile_bg)
                                 .stroke(Stroke::NONE)
                                 .corner_radius(CornerRadius::same(14))
@@ -195,7 +199,7 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
     if state.hero_menu_open {
         ui.add_space(6.0);
-        card_frame(theme).show(ui, |ui| {
+        card(ui, theme, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if pill_button(ui, theme, tr(lang, "Чат с ассистентом", "Open Assistant"), false, true).clicked() {
                     state.section = Section::Chat;
@@ -216,6 +220,7 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     state.hero_menu_open = false;
                 }
             });
+            ui.label(reg_text(tr(lang, "Версия форка: 0.1.0 (zero-telemetry, MIT)", "Fork version: 0.1.0 (zero-telemetry, MIT)"), 11.0, theme.muted));
         });
     }
 }

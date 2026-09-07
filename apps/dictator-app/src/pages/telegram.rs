@@ -9,8 +9,8 @@ use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
 use crate::widgets::{
-    caption, card_frame, choice_tabs, inset_divider, mono_switch, note, page_header, pill_button,
-    primary_pill_button, setting_row,
+    caption, card, choice_tabs, inset_divider, mono_switch, note, page_header, pill_button,
+    primary_pill_button, reg_text, segmented_tabs, setting_row,
 };
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -20,39 +20,36 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         theme,
         Section::Telegram.icon(),
         "Telegram",
-        tr(lang, "Безопасный мост через официального бота @BotFather без риска блокировки сессии", "Official @BotFather Bot API connection with zero MTProto session risk"),
+        tr(lang, "Что агент может делать для вас в Telegram без риска для аккаунта.", "What the agent may do in Telegram via @BotFather."),
     );
 
-    caption(ui, theme, tr(lang, "Защита аккаунта", "Session-Safe Connection"));
-    card_frame(theme).show(ui, |ui| {
-        ui.label(
-            RichText::new(tr(lang, "Подключение работает только через отдельного бота @BotFather по HTTPS Bot API.", "Uses only an isolated bot token from @BotFather over HTTPS Bot API."))
-                .size(12.5)
-                .color(theme.text),
-        );
-        ui.label(
-            RichText::new(tr(lang, "Личная MTProto-сессия, контакты и чаты не затрагиваются.", "Your personal Telegram account session, auth keys, and contacts are never touched."))
-                .size(11.5)
-                .color(theme.muted),
-        );
-    });
+    let tabs = match lang {
+        dictator_core::UiLanguage::Ru => ["Разрешения", "Журнал активности"],
+        dictator_core::UiLanguage::En => ["Permissions", "Activity Log"],
+    };
+    segmented_tabs(ui, theme, &tabs, &mut state.telegram_tab);
 
-    caption(ui, theme, tr(lang, "Токен бота и подключение", "Bot Token & Bridge"));
+    if state.telegram_tab == 1 {
+        crate::pages::activity::draw_embedded(ui, theme, state);
+        return;
+    }
+
+    caption(ui, theme, tr(lang, "Бот удалённого управления", "Remote Control Bot"));
     if !vault_unlock_card(ui, theme, state) {
         return;
     }
 
     let has_token = state.read_vault_secret("TELEGRAM_BOT_TOKEN").is_some();
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         let status_label = if state.bot_running {
             match &state.bot_username {
-                Some(name) => format!("@{} ({})", name, tr(lang, "подключён", "connected")),
+                Some(name) => format!("@{} · {}", name, tr(lang, "подключён", "connected")),
                 None => tr(lang, "Подключение к Bot API...", "Connecting to Bot API...").into(),
             }
         } else if has_token {
             tr(lang, "Токен в хранилище (остановлен)", "Token stored in Vault (stopped)").into()
         } else {
-            tr(lang, "Токен @BotFather не задан", "No @BotFather token saved").into()
+            tr(lang, "Добавьте токен бота от @BotFather", "Add a bot token from @BotFather to start").into()
         };
 
         setting_row(ui, theme, Some(IconKind::Telegram), "Bot API", Some(&status_label), |ui| {
@@ -71,7 +68,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 egui::TextEdit::singleline(&mut *state.bot_token_input)
                     .password(true)
                     .hint_text("123456:ABC-DEF... (@BotFather)")
-                    .desired_width(280.0),
+                    .desired_width((ui.available_width() - 150.0).max(200.0)),
             );
             if primary_pill_button(ui, theme, tr(lang, "Сохранить токен", "Save Token"), !state.bot_token_input.trim().is_empty()).clicked() {
                 let saved = {
@@ -92,11 +89,16 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.label(RichText::new(err).size(11.5).color(theme.danger));
         }
     });
+    note(
+        ui,
+        theme,
+        tr(lang, "Личная MTProto-сессия, контакты и личные чаты не затрагиваются.", "Your personal Telegram session and private keys are never touched."),
+    );
 
     caption(ui, theme, tr(lang, "Привязка владельца", "Owner Pairing"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         if let Some(owner) = state.telegram.owner.clone() {
-            let sub = format!("ID {}  |  Chat {}", owner.user_id, owner.chat_id);
+            let sub = format!("ID {} · Chat {}", owner.user_id, owner.chat_id);
             setting_row(ui, theme, None, &owner.name, Some(&sub), |ui| {
                 if pill_button(ui, theme, tr(lang, "Отвязать", "Unpair"), true, true).clicked() {
                     state.telegram.owner = None;
@@ -117,12 +119,13 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             };
             setting_row(ui, theme, None, tr(lang, "Привязать аккаунт", "Pair Your Account"), Some(&subtitle), |ui| {
                 if let Some(code) = &active_code {
+                    if pill_button(ui, theme, tr(lang, "Отмена", "Cancel"), true, true).clicked() {
+                        state.pairing.lock().unwrap_or_else(|e| e.into_inner()).cancel();
+                    }
+                    ui.add_space(6.0);
                     if pill_button(ui, theme, tr(lang, "Копировать /pair", "Copy /pair"), false, true).clicked() {
                         ui.ctx().copy_text(format!("/pair {code}"));
                         state.notice = Some(tr(lang, "Команда /pair скопирована", "Copied /pair command").into());
-                    }
-                    if pill_button(ui, theme, tr(lang, "Отмена", "Cancel"), true, true).clicked() {
-                        state.pairing.lock().unwrap_or_else(|e| e.into_inner()).cancel();
                     }
                 } else if primary_pill_button(ui, theme, tr(lang, "Создать код", "New Code"), true).clicked() {
                     let code = state.pairing.lock().unwrap_or_else(|e| e.into_inner()).begin(now);
@@ -133,7 +136,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 
     caption(ui, theme, tr(lang, "Права и правила", "Permissions & Action Rules"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         let mut changed = false;
         setting_row(
             ui,
@@ -162,15 +165,17 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     changed = true;
                 }
             } else if state.full_access_confirm {
-                ui.label(RichText::new(tr(lang, "Точно?", "Confirm?")).size(11.5).color(theme.warn));
+                if pill_button(ui, theme, tr(lang, "Нет", "No"), false, true).clicked() {
+                    state.full_access_confirm = false;
+                }
+                ui.add_space(4.0);
                 if pill_button(ui, theme, tr(lang, "Да", "Yes"), true, true).clicked() {
                     state.telegram.policy.full_access = true;
                     state.full_access_confirm = false;
                     changed = true;
                 }
-                if pill_button(ui, theme, tr(lang, "Нет", "No"), false, true).clicked() {
-                    state.full_access_confirm = false;
-                }
+                ui.add_space(4.0);
+                ui.label(RichText::new(tr(lang, "Точно?", "Confirm?")).size(11.5).color(theme.warn));
             } else if pill_button(ui, theme, tr(lang, "Включить", "Enable"), false, true).clicked() {
                 state.full_access_confirm = true;
             }
@@ -181,13 +186,19 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             dictator_core::UiLanguage::Ru => ["Всегда", "Спросить", "Никогда"],
             dictator_core::UiLanguage::En => ["Allow", "Ask", "Never"],
         };
-        for (action_id, label) in [
+        for (idx, (action_id, label)) in [
             ("reply_text", tr(lang, "Ответ модели в чат", "Model chat reply")),
             ("read_files", tr(lang, "Чтение файлов рабочей папки", "Read workspace files")),
             ("run_command", tr(lang, "Запуск команд в песочнице", "Run sandbox command")),
             ("send_file", tr(lang, "Отправка вложений", "Send attachment")),
             ("delete_messages", tr(lang, "Удаление / разрушительные действия", "Destructive delete")),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if idx > 0 {
+                inset_divider(ui, theme, 0.0);
+            }
             let current = state
                 .telegram
                 .policy
@@ -195,14 +206,14 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 .get(action_id)
                 .copied()
                 .unwrap_or(ActionRule::Ask);
-            let mut idx = match current {
+            let mut r_idx = match current {
                 ActionRule::Allow => 0,
                 ActionRule::Ask => 1,
                 ActionRule::Never => 2,
             };
             setting_row(ui, theme, None, label, None, |ui| {
-                if choice_tabs(ui, theme, &rule_labels, &mut idx) {
-                    let next = match idx {
+                if choice_tabs(ui, theme, &rule_labels, &mut r_idx) {
+                    let next = match r_idx {
                         0 => ActionRule::Allow,
                         2 => ActionRule::Never,
                         _ => ActionRule::Ask,
@@ -218,12 +229,12 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 
     caption(ui, theme, tr(lang, "Чёрный список чатов (777000 заблокирован всегда)", "Blocked Chats (777000 Always Blocked)"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut state.block_chat_input)
                     .hint_text("Chat ID")
-                    .desired_width(220.0),
+                    .desired_width((ui.available_width() - 140.0).max(200.0)),
             );
             if primary_pill_button(ui, theme, tr(lang, "Заблокировать", "Block"), !state.block_chat_input.trim().is_empty()).clicked() {
                 state
@@ -237,9 +248,11 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         });
         let blocked: Vec<String> = state.telegram.policy.blocked_chats.iter().cloned().collect();
         if blocked.is_empty() {
-            note(ui, theme, tr(lang, "Дополнительных блокировок нет. Сервисный 777000 и секретные чаты заблокированы политикой.", "No extra blocked chat IDs. Service chat 777000 and secret chats are blocked by policy."));
+            ui.add_space(4.0);
+            ui.label(reg_text(tr(lang, "Дополнительных блокировок нет. Сервисный 777000 и секретные чаты заблокированы политикой.", "No extra blocked chat IDs. Service chat 777000 and secret chats are blocked by policy."), 11.5, theme.muted));
         } else {
             for cid in blocked {
+                inset_divider(ui, theme, 0.0);
                 setting_row(ui, theme, None, &cid, Some(tr(lang, "Заблокирован", "Blocked permanently")), |ui| {
                     if pill_button(ui, theme, tr(lang, "Разблокировать", "Unblock"), false, true).clicked() {
                         state.telegram.policy.blocked_chats.remove(&cid);
