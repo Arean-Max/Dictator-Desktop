@@ -1,7 +1,22 @@
-use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Frame, Margin, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    self, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Frame, Margin, Rect, Response,
+    RichText, Sense, Stroke, Ui, Vec2,
+};
 
 use crate::icons::{draw_icon, IconKind};
 use crate::theme::MonoTheme;
+
+pub fn bold_text(text: &str, size: f32, color: Color32) -> RichText {
+    RichText::new(text)
+        .font(FontId::new(size, FontFamily::Name("bold".into())))
+        .color(color)
+}
+
+pub fn reg_text(text: &str, size: f32, color: Color32) -> RichText {
+    RichText::new(text)
+        .font(FontId::new(size, FontFamily::Proportional))
+        .color(color)
+}
 
 pub fn icon_tile(ui: &mut Ui, theme: MonoTheme, kind: IconKind) {
     let size = Vec2::splat(26.0);
@@ -59,6 +74,15 @@ pub fn card_frame(theme: MonoTheme) -> Frame {
         .inner_margin(Margin::symmetric(14, 10))
 }
 
+pub fn card(ui: &mut Ui, theme: MonoTheme, body: impl FnOnce(&mut Ui)) {
+    let w = (ui.available_width() - 28.0).max(160.0);
+    card_frame(theme).show(ui, |ui| {
+        ui.set_min_width(w);
+        ui.set_max_width(w);
+        body(ui);
+    });
+}
+
 pub fn inset_divider(ui: &mut Ui, theme: MonoTheme, left_indent: f32) {
     ui.add_space(3.0);
     let width = ui.available_width();
@@ -78,7 +102,8 @@ pub fn divider(ui: &mut Ui, theme: MonoTheme) {
 pub fn pill_button(ui: &mut Ui, theme: MonoTheme, label: &str, destructive: bool, enabled: bool) -> Response {
     let fg = if destructive { theme.danger } else { theme.text };
     let fill = if enabled { theme.tile_bg } else { theme.tile_bg.linear_multiply(0.45) };
-    let btn = egui::Button::new(RichText::new(label).size(12.5).color(if enabled { fg } else { theme.muted }))
+    let txt = bold_text(label, 12.0, if enabled { fg } else { theme.muted });
+    let btn = egui::Button::new(txt)
         .fill(fill)
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::same(14))
@@ -90,7 +115,7 @@ pub fn pill_button(ui: &mut Ui, theme: MonoTheme, label: &str, destructive: bool
 pub fn primary_pill_button(ui: &mut Ui, theme: MonoTheme, label: &str, enabled: bool) -> Response {
     let fill = if enabled { theme.active_bg } else { theme.tile_bg };
     let fg = if enabled { theme.active_fg } else { theme.muted };
-    let btn = egui::Button::new(RichText::new(label).size(12.5).strong().color(fg))
+    let btn = egui::Button::new(bold_text(label, 12.0, fg))
         .fill(fill)
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::same(14))
@@ -113,13 +138,13 @@ pub fn page_column(ui: &mut Ui, width_cap: f32, body: impl FnOnce(&mut Ui)) {
 }
 
 pub fn page_header(ui: &mut Ui, theme: MonoTheme, kind: IconKind, title: &str, subtitle: &str) {
-    ui.add_space(18.0);
+    ui.add_space(16.0);
     ui.horizontal(|ui| {
         hero_icon_tile(ui, theme, kind);
         ui.add_space(12.0);
         ui.vertical(|ui| {
-            ui.label(RichText::new(title).size(22.0).strong().color(theme.text));
-            ui.label(RichText::new(subtitle).size(12.5).color(theme.muted));
+            ui.label(bold_text(title, 22.0, theme.text));
+            ui.label(reg_text(subtitle, 12.5, theme.muted));
         });
     });
     ui.add_space(14.0);
@@ -127,13 +152,15 @@ pub fn page_header(ui: &mut Ui, theme: MonoTheme, kind: IconKind, title: &str, s
 
 pub fn caption(ui: &mut Ui, theme: MonoTheme, text: &str) {
     ui.add_space(12.0);
-    ui.label(RichText::new(text).size(12.0).strong().color(theme.muted));
+    if !text.is_empty() {
+        ui.label(bold_text(text, 12.0, theme.muted));
+    }
     ui.add_space(5.0);
 }
 
 pub fn note(ui: &mut Ui, theme: MonoTheme, text: &str) {
     ui.add_space(5.0);
-    ui.label(RichText::new(text).size(11.5).color(theme.muted));
+    ui.label(reg_text(text, 11.5, theme.muted));
 }
 
 pub fn setting_row(
@@ -146,14 +173,15 @@ pub fn setting_row(
 ) {
     ui.horizontal(|ui| {
         ui.set_min_height(34.0);
+        ui.set_width(ui.available_width());
         if let Some(kind) = icon {
             icon_tile(ui, theme, kind);
             ui.add_space(10.0);
         }
         ui.vertical(|ui| {
-            ui.label(RichText::new(title).size(13.0).color(theme.text));
+            ui.label(bold_text(title, 13.0, theme.text));
             if let Some(sub) = subtitle {
-                ui.label(RichText::new(sub).size(11.5).color(theme.muted));
+                ui.label(reg_text(sub, 11.5, theme.muted));
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
@@ -180,30 +208,36 @@ pub fn nav_row(
     );
     icon_tile(&mut row_ui, theme, icon);
     row_ui.add_space(10.0);
-    row_ui.label(RichText::new(title).size(13.0).color(theme.text));
+    row_ui.label(bold_text(title, 13.0, theme.text));
     row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let (chev_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
         draw_icon(ui.painter(), chev_rect, IconKind::Chevron, theme.muted);
         ui.add_space(4.0);
-        ui.label(RichText::new(value).size(12.5).color(theme.muted));
+        ui.label(reg_text(value, 12.5, theme.muted));
     });
     resp.clicked()
 }
 
 pub fn segmented_tabs(ui: &mut Ui, theme: MonoTheme, labels: &[&str], selected: &mut usize) -> bool {
     let mut changed = false;
+    let outer_fill = if theme.dark { theme.card } else { theme.bg };
+    let rtl = ui.layout().prefer_right_to_left();
     Frame::NONE
-        .fill(theme.card)
+        .fill(outer_fill)
         .stroke(Stroke::new(1.0, theme.border))
         .corner_radius(CornerRadius::same(18))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                for (idx, label) in labels.iter().enumerate() {
+                let mut draw_one = |idx: usize, label: &str| {
                     let active = *selected == idx;
                     let fill = if active { theme.active_bg } else { Color32::TRANSPARENT };
-                    let color = if active { theme.active_fg } else { theme.text };
-                    let btn = egui::Button::new(RichText::new(*label).size(12.5).color(color))
+                    let txt = if active {
+                        bold_text(label, 12.5, theme.active_fg)
+                    } else {
+                        bold_text(label, 12.5, theme.text)
+                    };
+                    let btn = egui::Button::new(txt)
                         .fill(fill)
                         .stroke(Stroke::NONE)
                         .corner_radius(CornerRadius::same(15))
@@ -211,6 +245,15 @@ pub fn segmented_tabs(ui: &mut Ui, theme: MonoTheme, labels: &[&str], selected: 
                     if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         *selected = idx;
                         changed = true;
+                    }
+                };
+                if rtl {
+                    for (idx, label) in labels.iter().enumerate().rev() {
+                        draw_one(idx, label);
+                    }
+                } else {
+                    for (idx, label) in labels.iter().enumerate() {
+                        draw_one(idx, label);
                     }
                 }
             });
@@ -220,6 +263,12 @@ pub fn segmented_tabs(ui: &mut Ui, theme: MonoTheme, labels: &[&str], selected: 
 
 pub fn choice_tabs(ui: &mut Ui, theme: MonoTheme, labels: &[&str], selected: &mut usize) -> bool {
     let mut changed = false;
+    let active_pill = if theme.dark {
+        Color32::from_rgb(56, 56, 60)
+    } else {
+        Color32::WHITE
+    };
+    let rtl = ui.layout().prefer_right_to_left();
     Frame::NONE
         .fill(theme.tile_bg)
         .stroke(Stroke::NONE)
@@ -227,14 +276,14 @@ pub fn choice_tabs(ui: &mut Ui, theme: MonoTheme, labels: &[&str], selected: &mu
         .inner_margin(Margin::same(2))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                for (idx, label) in labels.iter().enumerate() {
+                let mut draw_one = |idx: usize, label: &str| {
                     let active = *selected == idx;
-                    let fill = if active { theme.card } else { Color32::TRANSPARENT };
+                    let fill = if active { active_pill } else { Color32::TRANSPARENT };
                     let stroke = if active { Stroke::new(0.5, theme.border) } else { Stroke::NONE };
                     let text = if active {
-                        RichText::new(*label).size(12.0).strong().color(theme.text)
+                        bold_text(label, 12.0, theme.text)
                     } else {
-                        RichText::new(*label).size(12.0).color(theme.muted)
+                        bold_text(label, 12.0, theme.muted)
                     };
                     let btn = egui::Button::new(text)
                         .fill(fill)
@@ -244,6 +293,15 @@ pub fn choice_tabs(ui: &mut Ui, theme: MonoTheme, labels: &[&str], selected: &mu
                     if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         *selected = idx;
                         changed = true;
+                    }
+                };
+                if rtl {
+                    for (idx, label) in labels.iter().enumerate().rev() {
+                        draw_one(idx, label);
+                    }
+                } else {
+                    for (idx, label) in labels.iter().enumerate() {
+                        draw_one(idx, label);
                     }
                 }
             });
@@ -277,9 +335,9 @@ pub fn selectable_row(
         row_ui.add_space(10.0);
     }
     row_ui.vertical(|ui| {
-        ui.label(RichText::new(title).size(13.0).color(theme.text));
+        ui.label(bold_text(title, 13.0, theme.text));
         if let Some(sub) = subtitle {
-            ui.label(RichText::new(sub).size(11.5).color(theme.muted));
+            ui.label(reg_text(sub, 11.5, theme.muted));
         }
     });
     row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -299,7 +357,7 @@ pub fn keycap_badge(ui: &mut Ui, theme: MonoTheme, text: &str) {
         .corner_radius(CornerRadius::same(7))
         .inner_margin(Margin::symmetric(9, 4))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(12.0).color(theme.text));
+            ui.label(bold_text(text, 12.0, theme.text));
         });
 }
 
