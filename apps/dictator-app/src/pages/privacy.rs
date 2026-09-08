@@ -5,7 +5,7 @@ use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, inset_divider, mono_switch, page_header, pill_button, setting_row};
+use crate::widgets::{bold_text, caption, card, inset_divider, mono_switch, page_header, pill_button, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -18,7 +18,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     );
 
     caption(ui, theme, tr(lang, "Аудит телеметрии и сети", "Telemetry & Network Audit"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         for (idx, (label, detail, val)) in [
             (
                 tr(lang, "Модули телеметрии", "Telemetry Beacons"),
@@ -48,13 +48,13 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 inset_divider(ui, theme, 36.0);
             }
             setting_row(ui, theme, Some(IconKind::Privacy), label, Some(detail), |ui| {
-                ui.label(RichText::new(val).size(12.0).strong().color(theme.ok));
+                ui.label(bold_text(val, 12.0, theme.ok));
             });
         }
     });
 
     caption(ui, theme, tr(lang, "Экстренный режим (Lockdown)", "Lockdown Mode"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         setting_row(
             ui,
             theme,

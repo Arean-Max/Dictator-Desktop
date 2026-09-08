@@ -4,7 +4,7 @@ use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{card_frame, note, page_header, pill_button, primary_pill_button};
+use crate::widgets::{card, note, page_header, pill_button, primary_pill_button};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -25,7 +25,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     );
 
     if let Some(err) = &state.chat_error {
-        card_frame(theme).show(ui, |ui| {
+        card(ui, theme, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(err).size(12.0).color(theme.danger));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -39,7 +39,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     }
 
     if state.chat_messages.is_empty() {
-        card_frame(theme).show(ui, |ui| {
+        card(ui, theme, |ui| {
             ui.label(RichText::new(tr(lang, "Локальный чат через политику безопасности", "Private local inference ready")).size(13.5).strong().color(theme.text));
             note(ui, theme, tr(lang, "Все запросы проходят через локальный прокси со скраббингом секретов и дневным лимитом.", "Prompts pass through the localhost proxy with secret scrubbing and quota limits."));
             ui.add_space(6.0);
@@ -79,7 +79,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     }
 
     ui.add_space(8.0);
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         ui.horizontal(|ui| {
             let submit = ui
                 .add(
