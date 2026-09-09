@@ -18,7 +18,7 @@ use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{card_frame, page_column, pill_button, primary_pill_button};
+use crate::widgets::{bold_text, card, page_column, pill_button, primary_pill_button, reg_text};
 
 pub fn draw_active_page(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     egui::CentralPanel::default()
@@ -84,22 +84,22 @@ pub fn vault_unlock_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) ->
         return true;
     }
     let lang = state.config.language;
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         let heading = if state.vault_has_file {
             tr(lang, "Разблокировать зашифрованное хранилище", "Unlock Encrypted Secret Vault")
         } else {
             tr(lang, "Задать мастер-пароль хранилища", "Create Encrypted Vault Passphrase")
         };
-        ui.label(RichText::new(heading).size(13.5).strong().color(theme.text));
-        ui.label(
-            RichText::new(tr(
+        ui.label(bold_text(heading, 13.5, theme.text));
+        ui.label(reg_text(
+            tr(
                 lang,
                 "Секреты шифруются алгоритмом Argon2 + XChaCha20-Poly1305 (0600).",
                 "Secrets are encrypted on disk with Argon2 + XChaCha20-Poly1305 (0600).",
-            ))
-            .size(11.5)
-            .color(theme.muted),
-        );
+            ),
+            11.5,
+            theme.muted,
+        ));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let enter = ui

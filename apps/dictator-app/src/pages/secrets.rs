@@ -1,5 +1,5 @@
 use dictator_vault::SecretVault;
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Ui};
 use zeroize::Zeroizing;
 
 use crate::icons::IconKind;
@@ -8,7 +8,10 @@ use crate::pages::vault_unlock_card;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, inset_divider, note, page_header, pill_button, primary_pill_button, setting_row};
+use crate::widgets::{
+    bold_text, caption, card, inset_divider, note, page_header, pill_button, primary_pill_button,
+    setting_row,
+};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -25,9 +28,9 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     }
 
     caption(ui, theme, tr(lang, "Состояние хранилища", "Vault Status"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr(lang, "Хранилище разблокировано", "Vault unlocked in memory")).size(13.0).strong().color(theme.ok));
+            ui.label(bold_text(tr(lang, "Хранилище разблокировано", "Vault unlocked in memory"), 13.0, theme.ok));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if pill_button(ui, theme, tr(lang, "Заблокировать", "Lock Vault"), true, true).clicked() {
                     state.lock_vault();
@@ -37,7 +40,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 
     caption(ui, theme, tr(lang, "Добавить секрет", "Add Secret"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut state.vault_secret_name)
@@ -48,7 +51,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 egui::TextEdit::singleline(&mut *state.vault_secret_value)
                     .password(true)
                     .hint_text(tr(lang, "Значение ключа", "Secret value"))
-                    .desired_width(240.0),
+                    .desired_width((ui.available_width() - 310.0).max(160.0)),
             );
             let valid = SecretVault::is_valid_name(state.vault_secret_name.trim())
                 && !state.vault_secret_value.is_empty();
@@ -78,7 +81,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         let guard = state.vault.read().unwrap_or_else(|e| e.into_inner());
         guard.as_ref().map_or_else(Vec::new, |v| v.names())
     };
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         if names.is_empty() {
             note(ui, theme, tr(lang, "Секреты пока не добавлены.", "No secrets stored yet."));
             return;
