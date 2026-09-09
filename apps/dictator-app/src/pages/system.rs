@@ -6,7 +6,10 @@ use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, inset_divider, mono_switch, note, page_header, pill_button, primary_pill_button, setting_row};
+use crate::widgets::{
+    caption, card, inset_divider, mono_switch, note, page_header, pill_button,
+    primary_pill_button, setting_row,
+};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -19,7 +22,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     );
 
     caption(ui, theme, tr(lang, "Разрешения хоста", "Host Permissions"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         setting_row(
             ui,
             theme,
@@ -60,12 +63,12 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 
     caption(ui, theme, tr(lang, "Безопасное открытие HTTPS (защита от SSRF)", "Safe Browser Launch (SSRF Protected)"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut state.system_url_input)
                     .hint_text("https://example.com")
-                    .desired_width(340.0),
+                    .desired_width((ui.available_width() - 135.0).max(220.0)),
             );
             if primary_pill_button(ui, theme, tr(lang, "Открыть URL", "Open URL"), !state.system_url_input.trim().is_empty()).clicked() {
                 let url = state.system_url_input.trim().to_string();

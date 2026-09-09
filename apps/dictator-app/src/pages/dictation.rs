@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Frame, Margin, RichText, Sense, Stroke, Ui};
+use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Frame, Margin, Sense, Stroke, Ui};
 
 use crate::dot_scope_view::paint_dot_scope;
 use crate::icons::IconKind;
@@ -7,8 +7,8 @@ use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
 use crate::widgets::{
-    caption, card_frame, choice_tabs, inset_divider, keycap_badge, mono_switch, page_header,
-    pill_button, setting_row,
+    bold_text, caption, card, choice_tabs, inset_divider, keycap_badge, mono_switch, page_header,
+    pill_button, reg_text, setting_row,
 };
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -21,7 +21,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         tr(lang, "Удерживайте клавишу и говорите. Текст появится в поле ввода.", "Hold a shortcut in any app, speak, and release."),
     );
 
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         setting_row(
             ui,
             theme,
@@ -35,7 +35,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 
     caption(ui, theme, tr(lang, "Сочетание", "Shortcut"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         setting_row(
             ui,
             theme,
@@ -86,7 +86,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 
     caption(ui, theme, tr(lang, "После диктовки", "After dictation"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         setting_row(
             ui,
             theme,
@@ -159,47 +159,75 @@ fn draw_hud_preview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .to_string()
     };
 
-    ui.vertical_centered(|ui| {
+    let avail = ui.available_width();
+    let bubble_inner_w = avail.min(400.0) - 36.0;
+    let bubble_total_w = bubble_inner_w + 38.0;
+    let bubble_pad = ((avail - bubble_total_w) * 0.5).max(0.0);
+    let bubble_fill = if theme.dark { theme.card } else { Color32::WHITE };
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(bubble_pad);
         Frame::NONE
-            .fill(theme.card)
+            .fill(bubble_fill)
             .stroke(Stroke::new(1.0, theme.border))
             .corner_radius(CornerRadius::same(16))
-            .inner_margin(Margin::symmetric(20, 14))
+            .shadow(egui::Shadow {
+                offset: [0, 6],
+                blur: 18,
+                spread: 1,
+                color: Color32::from_black_alpha(if theme.dark { 70 } else { 22 }),
+            })
+            .inner_margin(Margin::symmetric(18, 14))
             .show(ui, |ui| {
-                ui.set_max_width(420.0);
-                ui.label(RichText::new(preview).size(13.0).color(theme.text));
-                if !state.last_transcript.is_empty() {
-                    ui.add_space(6.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if pill_button(ui, theme, tr(lang, "Копировать", "Copy"), false, true).clicked() {
-                            ui.ctx().copy_text(state.last_transcript.clone());
-                            state.notice = Some(tr(lang, "Текст скопирован", "Copied transcript").into());
-                        }
-                    });
-                }
+                ui.vertical(|ui| {
+                    ui.set_width(bubble_inner_w.max(160.0));
+                    ui.add(egui::Label::new(reg_text(&preview, 13.0, theme.text)).wrap());
+                    if !state.last_transcript.is_empty() {
+                        ui.add_space(6.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if pill_button(ui, theme, tr(lang, "Копировать", "Copy"), false, true).clicked() {
+                                ui.ctx().copy_text(state.last_transcript.clone());
+                                state.notice = Some(tr(lang, "Текст скопирован", "Copied transcript").into());
+                            }
+                        });
+                    }
+                });
             });
+    });
 
-        ui.add_space(12.0);
-        let pill_bg = Color32::from_rgb(16, 16, 18);
-        let pill_fg = Color32::WHITE;
-        let now = std::time::Instant::now();
-        let dt = now.duration_since(state.last_frame).as_secs_f32().clamp(0.004, 0.05);
-        let loudness = state.capture.as_ref().map_or(if recording { 0.35 } else { 0.14 }, |c| c.loudness());
+    ui.add_space(12.0);
+    let pill_w = 212.0;
+    let pill_pad = ((avail - pill_w) * 0.5).max(0.0);
+    let pill_bg = Color32::from_rgb(15, 15, 17);
+    let pill_fg = Color32::WHITE;
+    let now = std::time::Instant::now();
+    let dt = now.duration_since(state.last_frame).as_secs_f32().clamp(0.004, 0.05);
+    let loudness = state.capture.as_ref().map_or(if recording { 0.35 } else { 0.14 }, |c| c.loudness());
 
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(pill_pad);
         let resp = Frame::NONE
             .fill(pill_bg)
             .corner_radius(CornerRadius::same(22))
+            .shadow(egui::Shadow {
+                offset: [0, 4],
+                blur: 12,
+                spread: 0,
+                color: Color32::from_black_alpha(38),
+            })
             .inner_margin(Margin::symmetric(14, 7))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     Frame::NONE
-                        .fill(Color32::from_rgb(42, 42, 46))
+                        .fill(Color32::from_rgb(44, 44, 48))
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::symmetric(7, 3))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(&state.config.dictation_hotkey).size(11.5).color(pill_fg));
+                            ui.label(bold_text(&state.config.dictation_hotkey, 11.5, pill_fg));
                         });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     paint_dot_scope(ui, MonoTheme::from_dark(true), &mut state.dot_scope, dt, loudness);
                     ui.add_space(8.0);
                     let status_txt = if recording {
@@ -207,7 +235,7 @@ fn draw_hud_preview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     } else {
                         tr(lang, "Слушаю", "Listening")
                     };
-                    ui.label(RichText::new(status_txt).size(12.5).strong().color(pill_fg));
+                    ui.label(bold_text(status_txt, 12.5, pill_fg));
                 });
             })
             .response
