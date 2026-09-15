@@ -23,12 +23,24 @@ async fn run(args: Vec<String>) -> Result<(), String> {
     let cfg = HarnessConfig::load(&paths.config_file()).unwrap_or_default();
     match args.first().map(String::as_str) {
         Some("doctor") => print_doctor(&paths, &cfg),
-        Some("status") => print_status(&paths).await,
+        Some("status") => send_command(&paths, &IpcRequest::Status).await,
+        Some("start") => send_command(&paths, &IpcRequest::StartAgent).await,
+        Some("stop") => send_command(&paths, &IpcRequest::StopAgent).await,
+        Some("dictate") => send_command(&paths, &IpcRequest::ToggleDictation).await,
+        Some("show") => {
+            let section = args.get(1).cloned().unwrap_or_else(|| "home".into());
+            send_command(&paths, &IpcRequest::ShowSection { section }).await
+        }
+        Some("use") => {
+            let provider = args.get(1).ok_or("usage: dictator use <provider> [model]")?.clone();
+            let model = args.get(2).cloned().unwrap_or_default();
+            send_command(&paths, &IpcRequest::SelectModel { provider, model }).await
+        }
         Some("models") => print_models(&paths, &cfg),
         Some("hf") => run_hf(&args[1..], &paths).await,
         Some("mcp") => run_mcp(&paths, &cfg),
         _ => {
-            println!("usage: dictator <doctor|status|models|hf search|hf pull|mcp>");
+            println!("usage: dictator <doctor|status|start|stop|dictate|show [section]|use <provider> [model]|models|hf search|hf pull|mcp>");
             Ok(())
         }
     }
@@ -51,8 +63,8 @@ fn print_doctor(paths: &AppPaths, cfg: &HarnessConfig) -> Result<(), String> {
     Ok(())
 }
 
-async fn print_status(paths: &AppPaths) -> Result<(), String> {
-    match send_ipc(&paths.ipc_endpoint(), &IpcRequest::Status).await {
+async fn send_command(paths: &AppPaths, req: &IpcRequest) -> Result<(), String> {
+    match send_ipc(&paths.ipc_endpoint(), req).await {
         Ok(resp) => {
             println!("{}", serde_json::to_string_pretty(&resp).unwrap());
             Ok(())
