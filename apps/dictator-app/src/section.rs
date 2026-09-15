@@ -54,6 +54,24 @@ impl Section {
         }
     }
 
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        match slug.trim().to_ascii_lowercase().as_str() {
+            "home" | "overview" => Some(Self::Home),
+            "dictation" => Some(Self::Dictation),
+            "model" => Some(Self::Model),
+            "computer" => Some(Self::Computer),
+            "plugins" => Some(Self::Plugins),
+            "memory" => Some(Self::Memory),
+            "telegram" => Some(Self::Telegram),
+            "system" | "mac" | "linux" | "windows" => Some(Self::System),
+            "secrets" => Some(Self::Secrets),
+            "privacy" => Some(Self::Privacy),
+            "activity" => Some(Self::Activity),
+            "chat" | "assistant" => Some(Self::Chat),
+            _ => None,
+        }
+    }
+
     pub fn groups() -> &'static [(Option<(&'static str, &'static str)>, &'static [Section])] {
         &[
             (None, &[Section::Home, Section::Dictation]),
