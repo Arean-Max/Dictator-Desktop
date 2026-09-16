@@ -53,9 +53,15 @@ pub struct HarnessConfig {
     pub auto_unload_idle_secs: u64,
     pub tray_only_on_close: bool,
     pub launch_at_login: bool,
+    pub keep_awake: bool,
+    pub auto_check_updates: bool,
     pub theme: ThemeMode,
     pub language: UiLanguage,
+    pub speech_language: String,
     pub dictation_hotkey: String,
+    pub dictation_toggle_mode: bool,
+    pub dictation_restore_clipboard: bool,
+    pub dictation_copy_only: bool,
     pub whisper_model: String,
 }
 
@@ -77,9 +83,15 @@ impl Default for HarnessConfig {
             auto_unload_idle_secs: 300,
             tray_only_on_close: true,
             launch_at_login: false,
+            keep_awake: false,
+            auto_check_updates: false,
             theme: ThemeMode::Light,
             language: UiLanguage::Ru,
+            speech_language: "auto".into(),
             dictation_hotkey: "Alt".into(),
+            dictation_toggle_mode: false,
+            dictation_restore_clipboard: true,
+            dictation_copy_only: false,
             whisper_model: "tiny".into(),
         }
     }
