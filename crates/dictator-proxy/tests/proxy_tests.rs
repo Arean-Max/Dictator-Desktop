@@ -4,7 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dictator_core::{Journal, UsageCounter};
 use dictator_models::ModelProvider;
-use dictator_proxy::{start_proxy, ProxyDecision, ProxyPolicy, ProxyState, UpstreamTarget};
+use dictator_proxy::{
+    start_proxy, translate_anthropic_to_openai, translate_openai_to_anthropic, ProxyDecision,
+    ProxyPolicy, ProxyState, UpstreamTarget,
+};
 use dictator_vault::SecretVault;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
@@ -74,4 +77,55 @@ async fn proxy_injects_vault_key_and_redacts_response() {
     assert!(body.contains("Bearer real-secret-999") || body.contains("[secret TEST_LLM_KEY]"));
     assert!(!body.contains("real-secret-999"));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn anthropic_translation_handles_tools_roundtrip() {
+    let openai_req = serde_json::json!({
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 1024,
+        "messages": [
+            { "role": "system", "content": "Be concise." },
+            { "role": "user", "content": "List files." },
+            {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": { "name": "list_files", "arguments": "{\"relative\":\".\"}" }
+                }]
+            },
+            { "role": "tool", "tool_call_id": "call_1", "content": "[\"a.txt\"]" }
+        ],
+        "tools": [{
+            "type": "function",
+            "function": {
+                "name": "list_files",
+                "description": "List workspace files",
+                "parameters": { "type": "object", "properties": {} }
+            }
+        }]
+    });
+    let ant_bytes = translate_openai_to_anthropic(openai_req.to_string().as_bytes());
+    let ant: serde_json::Value = serde_json::from_slice(&ant_bytes).unwrap();
+    assert_eq!(ant["system"], "Be concise.");
+    assert_eq!(ant["tools"][0]["name"], "list_files");
+    assert_eq!(ant["messages"][1]["content"][0]["type"], "tool_use");
+    assert_eq!(ant["messages"][2]["content"][0]["type"], "tool_result");
+
+    let ant_resp = serde_json::json!({
+        "id": "msg_1",
+        "model": "claude-sonnet-4-5",
+        "stop_reason": "tool_use",
+        "content": [
+            { "type": "text", "text": "Checking." },
+            { "type": "tool_use", "id": "call_2", "name": "system_status", "input": {} }
+        ]
+    });
+    let oa_bytes = translate_anthropic_to_openai(ant_resp.to_string().as_bytes());
+    let oa: serde_json::Value = serde_json::from_slice(&oa_bytes).unwrap();
+    assert_eq!(oa["choices"][0]["finish_reason"], "tool_calls");
+    assert_eq!(oa["choices"][0]["message"]["content"], "Checking.");
+    assert_eq!(oa["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "system_status");
 }
