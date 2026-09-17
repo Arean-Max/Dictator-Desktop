@@ -127,15 +127,21 @@ async fn forward_upstream(
     body: Vec<u8>,
 ) -> Response<Full<Bytes>> {
     let scrubbed_in = state.vault.redact_bytes(&body);
-    let url = format!("{}/{}", target.base_url.trim_end_matches('/'), path);
+    let is_anthropic = target.provider.id == "anthropic";
+    let (upstream_path, upstream_body) = if is_anthropic && path == "chat/completions" {
+        ("messages", translate_openai_to_anthropic(&scrubbed_in))
+    } else {
+        (path, scrubbed_in)
+    };
+    let url = format!("{}/{}", target.base_url.trim_end_matches('/'), upstream_path);
     let real_key = state.vault.get(&target.secret_name).unwrap_or_else(|| Zeroizing::new("local".into()));
     let req_method = reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::POST);
     let mut req = state.http.request(req_method, &url).header("content-type", "application/json");
     for (k, v) in target.provider.auth_headers(&real_key) {
         req = req.header(k, v);
     }
-    if !scrubbed_in.is_empty() {
-        req = req.body(scrubbed_in);
+    if !upstream_body.is_empty() {
+        req = req.body(upstream_body);
     }
     match req.send().await {
         Ok(resp) => {
@@ -143,16 +149,162 @@ async fn forward_upstream(
             let ctype = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/json").to_string();
             let bytes = resp.bytes().await.unwrap_or_default();
             let clean = state.vault.redact_bytes(&bytes);
-            state.journal.log("llm", &format!("{} {} -> {}", method, path, status));
+            let out_bytes = if is_anthropic && upstream_path == "messages" && (200..300).contains(&status) {
+                translate_anthropic_to_openai(&clean)
+            } else {
+                clean
+            };
+            state.journal.log("llm", &format!("{} {} -> {}", method, upstream_path, status));
             Response::builder()
                 .status(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY))
                 .header("content-type", ctype)
-                .body(Full::new(Bytes::from(clean)))
+                .body(Full::new(Bytes::from(out_bytes)))
                 .unwrap()
         }
         Err(err) => {
-            state.journal.log("llm", &format!("{} {} failed: {}", method, path, err));
+            state.journal.log("llm", &format!("{} {} failed: {}", method, upstream_path, err));
             error_response(502, "upstream model provider unavailable")
         }
     }
+}
+
+pub fn translate_openai_to_anthropic(raw: &[u8]) -> Vec<u8> {
+    let Ok(req) = serde_json::from_slice::<serde_json::Value>(raw) else {
+        return raw.to_vec();
+    };
+    let model = req["model"].as_str().unwrap_or("claude-sonnet-4-5");
+    let max_tokens = req["max_tokens"].as_u64().unwrap_or(4096);
+    let mut system_parts = Vec::new();
+    let mut out_msgs: Vec<serde_json::Value> = Vec::new();
+    if let Some(msgs) = req["messages"].as_array() {
+        for m in msgs {
+            let role = m["role"].as_str().unwrap_or("user");
+            match role {
+                "system" => {
+                    if let Some(t) = m["content"].as_str() {
+                        system_parts.push(t.to_string());
+                    }
+                }
+                "assistant" => {
+                    let mut blocks = Vec::new();
+                    if let Some(t) = m["content"].as_str()
+                        && !t.is_empty()
+                    {
+                        blocks.push(serde_json::json!({ "type": "text", "text": t }));
+                    }
+                    if let Some(calls) = m["tool_calls"].as_array() {
+                        for tc in calls {
+                            let id = tc["id"].as_str().unwrap_or("call_0");
+                            let name = tc["function"]["name"].as_str().unwrap_or("");
+                            let args_str = tc["function"]["arguments"].as_str().unwrap_or("{}");
+                            let input: serde_json::Value = serde_json::from_str(args_str).unwrap_or(serde_json::json!({}));
+                            blocks.push(serde_json::json!({
+                                "type": "tool_use",
+                                "id": id,
+                                "name": name,
+                                "input": input,
+                            }));
+                        }
+                    }
+                    if !blocks.is_empty() {
+                        out_msgs.push(serde_json::json!({ "role": "assistant", "content": blocks }));
+                    }
+                }
+                "tool" => {
+                    let call_id = m["tool_call_id"].as_str().unwrap_or("call_0");
+                    let content = m["content"].as_str().unwrap_or("");
+                    let block = serde_json::json!({
+                        "type": "tool_result",
+                        "tool_use_id": call_id,
+                        "content": content,
+                    });
+                    if let Some(last) = out_msgs.last_mut()
+                        && last["role"] == "user"
+                        && let Some(arr) = last["content"].as_array_mut()
+                    {
+                        arr.push(block);
+                    } else {
+                        out_msgs.push(serde_json::json!({ "role": "user", "content": [block] }));
+                    }
+                }
+                _ => {
+                    let text = m["content"].as_str().unwrap_or("");
+                    out_msgs.push(serde_json::json!({ "role": "user", "content": text }));
+                }
+            }
+        }
+    }
+    let mut payload = serde_json::json!({
+        "model": model,
+        "max_tokens": max_tokens,
+        "messages": out_msgs,
+    });
+    if !system_parts.is_empty() {
+        payload["system"] = serde_json::Value::String(system_parts.join("\n\n"));
+    }
+    if let Some(tools) = req["tools"].as_array() {
+        let converted: Vec<serde_json::Value> = tools
+            .iter()
+            .filter_map(|t| {
+                let f = t.get("function")?;
+                Some(serde_json::json!({
+                    "name": f["name"],
+                    "description": f.get("description").cloned().unwrap_or(serde_json::json!("")),
+                    "input_schema": f.get("parameters").cloned().unwrap_or(serde_json::json!({ "type": "object", "properties": {} })),
+                }))
+            })
+            .collect();
+        if !converted.is_empty() {
+            payload["tools"] = serde_json::Value::Array(converted);
+        }
+    }
+    serde_json::to_vec(&payload).unwrap_or_else(|_| raw.to_vec())
+}
+
+pub fn translate_anthropic_to_openai(raw: &[u8]) -> Vec<u8> {
+    let Ok(resp) = serde_json::from_slice::<serde_json::Value>(raw) else {
+        return raw.to_vec();
+    };
+    let mut text_parts = Vec::new();
+    let mut tool_calls = Vec::new();
+    if let Some(blocks) = resp["content"].as_array() {
+        for block in blocks {
+            match block["type"].as_str() {
+                Some("text") => {
+                    if let Some(t) = block["text"].as_str() {
+                        text_parts.push(t.to_string());
+                    }
+                }
+                Some("tool_use") => {
+                    let id = block["id"].as_str().unwrap_or("call_0");
+                    let name = block["name"].as_str().unwrap_or("");
+                    let args = serde_json::to_string(&block["input"]).unwrap_or_else(|_| "{}".into());
+                    tool_calls.push(serde_json::json!({
+                        "id": id,
+                        "type": "function",
+                        "function": { "name": name, "arguments": args }
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut msg = serde_json::json!({
+        "role": "assistant",
+        "content": if text_parts.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(text_parts.join("\n")) }
+    });
+    if !tool_calls.is_empty() {
+        msg["tool_calls"] = serde_json::Value::Array(tool_calls);
+    }
+    let openai = serde_json::json!({
+        "id": resp.get("id").cloned().unwrap_or(serde_json::json!("msg")),
+        "object": "chat.completion",
+        "model": resp.get("model").cloned().unwrap_or(serde_json::json!("claude")),
+        "choices": [{
+            "index": 0,
+            "message": msg,
+            "finish_reason": if resp["stop_reason"] == "tool_use" { "tool_calls" } else { "stop" }
+        }]
+    });
+    serde_json::to_vec(&openai).unwrap_or_else(|_| raw.to_vec())
 }
