@@ -10,6 +10,7 @@ pub mod privacy;
 pub mod secrets;
 pub mod system;
 pub mod telegram;
+pub mod updates;
 
 use dictator_core::LayoutMetrics;
 use eframe::egui::{self, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
@@ -39,6 +40,7 @@ pub fn draw_active_page(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                         Section::System => system::draw(ui, theme, state),
                         Section::Secrets => secrets::draw(ui, theme, state),
                         Section::Privacy => privacy::draw(ui, theme, state),
+                        Section::Updates => updates::draw(ui, theme, state),
                         Section::Activity => activity::draw(ui, theme, state),
                     }
                     ui.add_space(28.0);

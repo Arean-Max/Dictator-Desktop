@@ -60,12 +60,30 @@ fn autostart_entry_path() -> Option<PathBuf> {
 }
 
 pub fn handle_close_behavior(ctx: &egui::Context, state: &mut AppState) {
+    if state.pending_restore_window {
+        state.pending_restore_window = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+    if state.pending_quit {
+        state.pending_quit = false;
+        state.hide_to_tray = true;
+        state.stop_telegram_bot();
+        state.llama_server.lock().unwrap_or_else(|e| e.into_inner()).stop();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        return;
+    }
     if ctx.input(|i| i.viewport().close_requested())
         && state.config.tray_only_on_close
         && !state.hide_to_tray
     {
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        if state.tray_active {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
         state.notice = Some("Running in background. Open Status -> Quit Dictator to exit.".into());
     }
 }
