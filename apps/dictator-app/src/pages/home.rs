@@ -1,20 +1,56 @@
 use dictator_core::{ThemeMode, UiLanguage};
 use eframe::egui::{self, CornerRadius, CursorIcon, Frame, Margin, Stroke, Ui, Vec2};
 
-use crate::icons::{paint_neural_orb, IconKind};
+use crate::icons::{paint_neural_orb_interactive, IconKind};
 use crate::l10n::tr;
 use crate::section::Section;
-use crate::state::AppState;
+use crate::state::{AppState, ModalState};
 use crate::theme::MonoTheme;
 use crate::widgets::{
-    bold_text, caption, card, choice_tabs, inset_divider, mono_switch, nav_row, note,
-    pill_button, reg_text, setting_row,
+    bold_text, card, caption, choice_tabs, inset_divider, mono_switch, nav_row, note,
+    pill_button, primary_pill_button, setting_row,
 };
+
+const TIPS_RU: [&str; 4] = [
+    "Сделай выжимку непрочитанных сообщений и выдели главное.",
+    "Напомни завтра в 9 позвонить Анне и проверь заметки.",
+    "Найди нужный PDF в рабочей папке ~/work и перешли в Telegram.",
+    "Зажми горячую клавишу на вкладке Диктовка, чтобы говорить голосом.",
+];
+
+const TIPS_EN: [&str; 4] = [
+    "Summarize my unread chats and highlight action items.",
+    "Remind me tomorrow at 9 to call Anna and review project notes.",
+    "Find the latest PDF report in ~/work and summarize it.",
+    "Hold your dictation hotkey anywhere once configured to speak text.",
+];
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
     ui.add_space(16.0);
     draw_hero_card(ui, theme, state);
+
+    let tip_text = match state.home_tip_idx {
+        Some(idx) => {
+            let list = if lang == UiLanguage::Ru { TIPS_RU } else { TIPS_EN };
+            format!("\"{}\"", list[idx % list.len()])
+        }
+        None => tr(
+            lang,
+            "Потяните сферу или нажмите на неё, чтобы увидеть подсказку.",
+            "Drag or click the neural orb for an example prompt.",
+        )
+        .to_string(),
+    };
+    note(ui, theme, &tip_text);
+
+    let paired = state.telegram.owner.is_some();
+    let has_model = !state.config.model.is_empty()
+        || !state.current_provider().is_local
+        || state.provider_probes.get(&state.config.provider).is_some_and(|p| !p.1.is_empty());
+    if !paired || !has_model {
+        draw_setup_journey(ui, theme, state, paired, has_model);
+    }
 
     let net = if state.config.internet_access {
         tr(lang, "с доступом в сеть", "with internet access")
@@ -36,7 +72,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     card(ui, theme, |ui| {
         let tg_val = if state.bot_running {
             tr(lang, "Подключён", "Connected").to_string()
-        } else if state.telegram.owner.is_some() {
+        } else if paired {
             tr(lang, "Привязан", "Paired").to_string()
         } else {
             tr(lang, "Отключён", "Disconnected").to_string()
@@ -56,13 +92,18 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         }
         inset_divider(ui, theme, 36.0);
 
-        let req_val = state.usage.used_today().to_string();
+        let req_val = if state.config.daily_limit > 0 {
+            format!("{} / {}", state.usage.used_today(), state.config.daily_limit)
+        } else {
+            state.usage.used_today().to_string()
+        };
         if nav_row(ui, theme, IconKind::Gauge, tr(lang, "Запросов сегодня", "Requests today"), &req_val) {
             state.section = Section::Model;
         }
         inset_divider(ui, theme, 36.0);
 
-        let enabled_plugins = state.plugins.iter().filter(|p| p.enabled).count();
+        let enabled_plugins = state.plugins.iter().filter(|p| p.enabled).count()
+            + state.mcp_servers.iter().filter(|m| m.enabled).count();
         let plug_val = match lang {
             UiLanguage::Ru => format!("Установлено {enabled_plugins}"),
             UiLanguage::En => format!("{enabled_plugins} installed"),
@@ -90,7 +131,19 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui,
             theme,
             Some(IconKind::Sun),
-            tr(lang, "Работать в фоне при закрытии", "Keep running in background"),
+            tr(lang, "Не давать ПК засыпать", "Keep computer awake"),
+            Some(tr(lang, "Блокирует переход в сон при активном агенте", "Prevents idle sleep while display may turn off")),
+            |ui| {
+                mono_switch(ui, theme, &mut state.config.keep_awake, true);
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Tray),
+            tr(lang, "Работать в фоне при закрытии", "Keep in background tray"),
             Some(tr(lang, "Закрытие окна не останавливает прокси и бота", "Closing the window keeps bot and proxy alive")),
             |ui| {
                 mono_switch(ui, theme, &mut state.config.tray_only_on_close, true);
@@ -134,6 +187,71 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 }
 
+fn draw_setup_journey(
+    ui: &mut Ui,
+    theme: MonoTheme,
+    state: &mut AppState,
+    paired: bool,
+    has_model: bool,
+) {
+    let lang = state.config.language;
+    caption(ui, theme, tr(lang, "Настройте вашего агента", "Set up your agent"));
+    card(ui, theme, |ui| {
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Telegram),
+            tr(lang, "1. Подключить Telegram", "1. Connect Telegram"),
+            Some(if state.bot_running {
+                tr(lang, "Бот подключён и ожидает привязки владельца", "Bot active and waiting for /pair")
+            } else if paired {
+                tr(lang, "Владелец привязан", "Owner paired")
+            } else {
+                tr(lang, "Изолированный мост @BotFather без доступа к сессии", "Isolated @BotFather token without session risk")
+            }),
+            |ui| {
+                if paired {
+                    ui.label(bold_text(tr(lang, "Готово", "Done"), 12.0, theme.ok));
+                } else if primary_pill_button(ui, theme, tr(lang, "Подключить", "Connect"), true).clicked() {
+                    state.section = Section::Telegram;
+                }
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Model),
+            tr(lang, "2. Выбрать ИИ для работы", "2. Choose the AI it thinks with"),
+            Some(if has_model {
+                tr(lang, "Модель выбрана и готова к ответам", "Model selected and ready")
+            } else {
+                tr(lang, "Скачайте GGUF из Hugging Face или подключите Ollama / API", "Pull Hugging Face GGUF or connect Ollama / API")
+            }),
+            |ui| {
+                if has_model {
+                    ui.label(bold_text(tr(lang, "Готово", "Done"), 12.0, theme.ok));
+                } else if primary_pill_button(ui, theme, tr(lang, "Выбрать", "Choose"), true).clicked() {
+                    state.section = Section::Model;
+                }
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Computer),
+            tr(lang, "3. Подготовка среды песочницы", "3. Agent sandbox workspace"),
+            Some(tr(lang, "Локальная изоляция и память SQLite готовы", "Sandbox driver and SQLite memory ready")),
+            |ui| {
+                ui.label(bold_text(tr(lang, "Готово", "Ready"), 12.0, theme.ok));
+            },
+        );
+    });
+}
+
 fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
     let elapsed = state.anim_start.elapsed().as_secs_f32();
@@ -146,7 +264,17 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.set_min_height(88.0);
-                paint_neural_orb(ui, theme, elapsed, state.agent_running);
+                let orb_resp = paint_neural_orb_interactive(
+                    ui,
+                    theme,
+                    elapsed,
+                    state.agent_running,
+                    &mut state.orb_spin,
+                );
+                if orb_resp.clicked() || orb_resp.drag_stopped() {
+                    let next = state.home_tip_idx.map_or(0, |i| (i + 1) % TIPS_RU.len());
+                    state.home_tip_idx = Some(next);
+                }
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.add_space(12.0);
@@ -201,26 +329,35 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         ui.add_space(6.0);
         card(ui, theme, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if pill_button(ui, theme, tr(lang, "Чат с ассистентом", "Open Assistant"), false, true).clicked() {
+                if pill_button(ui, theme, tr(lang, "Ассистент", "Open Assistant"), false, true).clicked() {
                     state.section = Section::Chat;
                     state.hero_menu_open = false;
                 }
-                if pill_button(ui, theme, tr(lang, "Приватность и Lockdown", "Privacy & Lockdown"), false, true).clicked() {
-                    state.section = Section::Privacy;
-                    state.hero_menu_open = false;
-                }
-                if pill_button(ui, theme, tr(lang, "Проверить ИИ", "Probe AI Provider"), false, true).clicked() {
+                if pill_button(ui, theme, tr(lang, "Проверить ИИ", "Probe AI"), false, true).clicked() {
                     let pid = state.config.provider.clone();
                     state.probe_provider(&pid);
                     state.hero_menu_open = false;
                 }
-                if pill_button(ui, theme, tr(lang, "Выгрузить модель", "Unload Model"), false, true).clicked() {
+                if pill_button(ui, theme, tr(lang, "Выгрузить ОЗУ", "Unload RAM"), false, true).clicked() {
                     state.llama_server.lock().unwrap_or_else(|e| e.into_inner()).stop();
                     state.notice = Some(tr(lang, "Локальная модель выгружена", "Unloaded idle model").into());
                     state.hero_menu_open = false;
                 }
+                if pill_button(ui, theme, tr(lang, "О программе", "About Dictator"), false, true).clicked() {
+                    state.active_modal = Some(ModalState::About);
+                    state.hero_menu_open = false;
+                }
+                if pill_button(ui, theme, tr(lang, "Сбросить память", "Reset Memory"), true, true).clicked() {
+                    state.active_modal = Some(ModalState::ConfirmResetMemory);
+                    state.hero_menu_open = false;
+                }
+                if state.telegram.owner.is_some()
+                    && pill_button(ui, theme, tr(lang, "Отключить Telegram", "Disconnect Telegram"), true, true).clicked()
+                {
+                    state.active_modal = Some(ModalState::ConfirmDisconnectTelegram);
+                    state.hero_menu_open = false;
+                }
             });
-            ui.label(reg_text(tr(lang, "Версия форка: 0.1.0 (zero-telemetry, MIT)", "Fork version: 0.1.0 (zero-telemetry, MIT)"), 11.0, theme.muted));
         });
     }
 }

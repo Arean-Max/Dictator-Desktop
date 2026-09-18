@@ -845,6 +845,7 @@ dependencies = [
  "dictator-vault",
  "eframe",
  "egui",
+ "libloading 0.9.1",
  "rand",
  "reqwest",
  "serde",
