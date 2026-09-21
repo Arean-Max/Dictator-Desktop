@@ -55,7 +55,7 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             theme,
             IconKind::Model,
             tr(lang, "Память", "Memory"),
-            &format!("{:.1} {} {:.1} ГБ", m.mem_used_gb, tr(lang, "из", "of"), m.mem_total_gb),
+            &format!("{:.1} {} {:.1} {}", m.mem_used_gb, tr(lang, "из", "of"), m.mem_total_gb, tr(lang, "ГБ", "GB")),
             m.mem_percent,
         );
         inset_divider(ui, theme, 36.0);
@@ -65,7 +65,7 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             theme,
             IconKind::Disk,
             tr(lang, "Диск", "Disk"),
-            &format!("{:.1} {} {:.1} ГБ", m.disk_used_gb, tr(lang, "из", "of"), m.disk_total_gb),
+            &format!("{:.1} {} {:.1} {}", m.disk_used_gb, tr(lang, "из", "of"), m.disk_total_gb, tr(lang, "ГБ", "GB")),
             m.disk_percent,
         );
     });
