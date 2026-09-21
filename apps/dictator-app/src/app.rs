@@ -4,6 +4,7 @@ use dictator_core::ThemeMode;
 use eframe::egui;
 
 use crate::fonts;
+use crate::modals;
 use crate::pages;
 use crate::sidebar;
 use crate::state::AppState;
@@ -21,6 +22,7 @@ impl DictatorApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         fonts::install(&cc.egui_ctx);
         let state = AppState::bootstrap();
+        *state.ui_ctx.write().unwrap_or_else(|e| e.into_inner()) = Some(cc.egui_ctx.clone());
         let active_dark = resolve_dark(&cc.egui_ctx, state.config.theme);
         MonoTheme::from_dark(active_dark).apply(&cc.egui_ctx);
         let last_autostart = state.config.launch_at_login;
@@ -51,6 +53,8 @@ impl DictatorApp {
         sidebar::draw_sidebar(ui, theme, &mut self.state);
         pages::draw_active_page(ui, theme, &mut self.state);
         status_panel::draw_status_panel(&ctx, theme, &mut self.state);
+        modals::draw_modals(&ctx, theme, &mut self.state);
+        draw_floating_hud(&ctx, &mut self.state);
 
         self.state.last_frame = Instant::now();
         let orb_anim = self.state.section == crate::section::Section::Home && self.state.agent_running;
@@ -82,4 +86,59 @@ fn resolve_dark(ctx: &egui::Context, mode: ThemeMode) -> bool {
         ThemeMode::Light => false,
         ThemeMode::System => ctx.theme() == egui::Theme::Dark,
     }
+}
+
+fn draw_floating_hud(ctx: &egui::Context, state: &mut AppState) {
+    if state.capture.is_none() || state.section == crate::section::Section::Dictation {
+        return;
+    }
+    let dt = Instant::now()
+        .duration_since(state.last_frame)
+        .as_secs_f32()
+        .clamp(0.004, 0.05);
+    let loudness = state.capture.as_ref().map_or(0.3, |c| c.loudness());
+    let hotkey = state.config.dictation_hotkey.clone();
+    let label = crate::l10n::tr(state.config.language, "Слушаю", "Listening").to_string();
+    let vp_id = egui::ViewportId::from_hash_of("dictator_floating_hud");
+    let builder = egui::ViewportBuilder::default()
+        .with_title("Dictator HUD")
+        .with_inner_size([228.0, 48.0])
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_resizable(false);
+    ctx.show_viewport_immediate(vp_id, builder, |ui, _class| {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(egui::Color32::TRANSPARENT))
+            .show(ui, |ui| {
+                let pill_bg = egui::Color32::from_rgb(15, 15, 17);
+                let pill_fg = egui::Color32::WHITE;
+                egui::Frame::NONE
+                    .fill(pill_bg)
+                    .corner_radius(egui::CornerRadius::same(22))
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            egui::Frame::NONE
+                                .fill(egui::Color32::from_rgb(44, 44, 48))
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(7, 3))
+                                .show(ui, |ui| {
+                                    ui.label(crate::widgets::bold_text(&hotkey, 11.5, pill_fg));
+                                });
+                            ui.add_space(8.0);
+                            crate::dot_scope_view::paint_dot_scope(
+                                ui,
+                                MonoTheme::from_dark(true),
+                                &mut state.dot_scope,
+                                dt,
+                                loudness,
+                            );
+                            ui.add_space(8.0);
+                            ui.label(crate::widgets::bold_text(&label, 12.5, pill_fg));
+                        });
+                    });
+            });
+    });
 }

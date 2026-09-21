@@ -1,8 +1,12 @@
+pub mod agent;
 pub mod app;
+pub mod desktop_os;
 pub mod dot_scope_view;
+pub mod engines;
 pub mod fonts;
 pub mod icons;
 pub mod l10n;
+pub mod modals;
 pub mod pages;
 pub mod section;
 pub mod sidebar;
