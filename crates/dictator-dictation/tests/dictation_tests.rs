@@ -1,8 +1,8 @@
 use std::f32::consts::TAU;
 
 use dictator_dictation::{
-    encode_wav_pcm16, voiced_seconds, window_rms_dbfs, DotScopeSimulation, DotScopeStage, DotScopeTuning,
-    SAMPLE_RATE,
+    encode_wav_pcm16, synthesize_tone_wav, voiced_seconds, window_rms_dbfs, DictationTone,
+    DotScopeSimulation, DotScopeStage, DotScopeTuning, SAMPLE_RATE,
 };
 
 #[test]
@@ -21,6 +21,10 @@ fn audio_vad_wav_and_dot_scope_step() {
     assert_eq!(&wav[0..4], b"RIFF");
     assert_eq!(&wav[8..12], b"WAVE");
     assert_eq!(wav.len(), 44 + 320);
+
+    let tone_wav = synthesize_tone_wav(DictationTone::Start, 60);
+    assert_eq!(&tone_wav[0..4], b"RIFF");
+    assert!(tone_wav.len() > 200);
 
     let mut sim = DotScopeSimulation::new(DotScopeTuning::default());
     let (pose, dots) = sim.step(0.016, 0.8);
