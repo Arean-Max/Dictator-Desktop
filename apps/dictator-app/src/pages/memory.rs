@@ -5,7 +5,7 @@ use eframe::egui::{self, Ui};
 use crate::icons::IconKind;
 use crate::l10n::tr;
 use crate::section::Section;
-use crate::state::AppState;
+use crate::state::{AppState, ModalState};
 use crate::theme::MonoTheme;
 use crate::widgets::{
     caption, card, choice_tabs, inset_divider, mono_switch, note, page_header, pill_button,
@@ -49,12 +49,16 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         UiLanguage::Ru => format!("Поиск · {}", state.memories.len()),
         UiLanguage::En => format!("Lookup · {}", state.memories.len()),
     };
-    segmented_tabs(ui, theme, &[&saved_lbl, &learned_lbl], &mut state.memory_tab);
+    let tasks_lbl = match lang {
+        UiLanguage::Ru => format!("Задачи · {}", state.tasks.len()),
+        UiLanguage::En => format!("Tasks · {}", state.tasks.len()),
+    };
+    segmented_tabs(ui, theme, &[&saved_lbl, &learned_lbl, &tasks_lbl], &mut state.memory_tab);
 
-    if state.memory_tab == 1 {
-        draw_lookup_tab(ui, theme, state);
-    } else {
-        draw_saved_tab(ui, theme, state);
+    match state.memory_tab {
+        1 => draw_lookup_tab(ui, theme, state),
+        2 => draw_tasks_tab(ui, theme, state),
+        _ => draw_saved_tab(ui, theme, state),
     }
 
     caption(ui, theme, "");
@@ -68,10 +72,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             Some(tr(lang, "Удаляет все сохранённые факты и заметки из базы SQLite", "Removes all saved memories from local SQLite database")),
             |ui| {
                 if pill_button(ui, theme, tr(lang, "Забыть всё", "Forget Everything"), true, !empty).clicked() {
-                    if let Some(store) = &state.memory_store {
-                        let _ = store.clear_memories();
-                    }
-                    state.reload_memories();
+                    state.active_modal = Some(ModalState::ConfirmResetMemory);
                 }
             },
         );
@@ -179,6 +180,43 @@ fn draw_lookup_tab(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     inset_divider(ui, theme, 36.0);
                 }
                 setting_row(ui, theme, Some(IconKind::Memory), &item.content, Some(item.kind.as_str()), |_| {});
+            }
+        }
+    });
+}
+
+fn draw_tasks_tab(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
+    caption(ui, theme, tr(lang, "Активные задачи", "Open Tasks"));
+    card(ui, theme, |ui| {
+        if state.tasks.is_empty() {
+            note(
+                ui,
+                theme,
+                tr(
+                    lang,
+                    "Активных задач пока нет. Ассистент может создавать напоминания через add_task.",
+                    "No open tasks yet. Ask the assistant to create reminders via add_task.",
+                ),
+            );
+        } else {
+            let mut complete_id = None;
+            for (idx, task) in state.tasks.iter().enumerate() {
+                if idx > 0 {
+                    inset_divider(ui, theme, 36.0);
+                }
+                let due = if task.due.is_empty() { None } else { Some(task.due.as_str()) };
+                setting_row(ui, theme, Some(IconKind::Updates), &task.title, due, |ui| {
+                    if pill_button(ui, theme, tr(lang, "Готово", "Complete"), false, true).clicked() {
+                        complete_id = Some(task.id);
+                    }
+                });
+            }
+            if let Some(id) = complete_id {
+                if let Some(store) = &state.memory_store {
+                    let _ = store.complete_task(id);
+                }
+                state.reload_memories();
             }
         }
     });
