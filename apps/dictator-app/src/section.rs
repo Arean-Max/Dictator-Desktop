@@ -81,7 +81,7 @@ impl Section {
             (None, &[Section::Home, Section::Dictation]),
             (Some(("Агент", "Agent")), &[Section::Model, Section::Computer, Section::Plugins, Section::Memory]),
             (Some(("Разрешения", "Permissions")), &[Section::Telegram, Section::System, Section::Secrets]),
-            (Some(("Другое", "Other")), &[Section::Updates, Section::Privacy]),
+            (Some(("Другое", "Other")), &[Section::Updates]),
         ]
     }
 }

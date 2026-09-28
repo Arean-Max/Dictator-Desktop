@@ -23,7 +23,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
     let tabs = match lang {
         dictator_core::UiLanguage::Ru => ["Обзор", "Рабочий стол", "Активность"],
-        dictator_core::UiLanguage::En => ["Overview", "Workspace", "Activity"],
+        dictator_core::UiLanguage::En => ["Overview", "Desktop", "Activity"],
     };
     segmented_tabs(ui, theme, &tabs, &mut state.computer_tab);
 
@@ -105,6 +105,14 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                             {
                                 state.terminal_expanded = !state.terminal_expanded;
                             }
+                            ui.add_space(4.0);
+                            for preset in ["ps", "df -h", "ls -la"] {
+                                if pill_button(ui, theme, preset, false, !state.sandbox_running).clicked() {
+                                    state.sandbox_cmd = preset.into();
+                                    state.run_sandbox_command();
+                                }
+                                ui.add_space(4.0);
+                            }
                         },
                     );
                 });
@@ -167,16 +175,39 @@ fn draw_workspace(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     caption(ui, theme, tr(lang, "Рабочий стол агента", "Agent Desktop"));
     card(ui, theme, |ui| {
         ui.horizontal(|ui| {
-            let (thumb_rect, resp) = ui.allocate_exact_size(egui::Vec2::new(208.0, 124.0), egui::Sense::click());
+            let (thumb_rect, resp) = ui.allocate_exact_size(egui::Vec2::new(224.0, 134.0), egui::Sense::click());
             let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
             ui.painter().rect_filled(thumb_rect, CornerRadius::same(8), Color32::from_rgb(13, 13, 14));
-            let inner = egui::Rect::from_center_size(thumb_rect.center(), egui::Vec2::splat(30.0));
-            crate::icons::draw_icon(ui.painter(), inner, IconKind::Computer, Color32::from_white_alpha(128));
+            if let Some((fname, body)) = &state.computer_selected_file {
+                let preview_rect = thumb_rect.shrink(8.0);
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(preview_rect));
+                child.label(RichText::new(fname).monospace().size(10.5).color(theme.ok));
+                let snippet: String = body.chars().take(180).collect();
+                child.label(RichText::new(snippet).monospace().size(10.0).color(Color32::WHITE));
+            } else {
+                let inner = egui::Rect::from_center_size(thumb_rect.center(), egui::Vec2::splat(30.0));
+                crate::icons::draw_icon(ui.painter(), inner, IconKind::Computer, Color32::from_white_alpha(128));
+            }
             ui.add_space(14.0);
             ui.vertical(|ui| {
-                ui.add_space(26.0);
+                ui.add_space(16.0);
                 ui.label(bold_text(tr(lang, "Рабочий стол песочницы", "The agent's sandbox workspace"), 14.0, theme.text));
-                ui.label(reg_text(tr(lang, "Наблюдайте за рабочей директорией ~/work и запускайте команды", "Inspect ~/work files and execute isolated sandbox tasks"), 11.5, theme.muted));
+                ui.label(reg_text(
+                    &format!(
+                        "{:?} · {} {} · {} {}",
+                        state.backend,
+                        state.workspace_files.len(),
+                        tr(lang, "файлов", "files"),
+                        state.tasks.len(),
+                        tr(lang, "задач", "tasks")
+                    ),
+                    11.5,
+                    theme.muted,
+                ));
+                ui.add_space(6.0);
+                if pill_button(ui, theme, tr(lang, "Терминал", "Open Console"), false, true).clicked() {
+                    state.computer_tab = 0;
+                }
             });
             if resp.clicked() {
                 state.computer_tab = 0;
@@ -238,9 +269,19 @@ fn draw_workspace(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         if state.workspace_files.is_empty() {
             note(ui, theme, tr(lang, "Рабочая папка пока пуста.", "Workspace directory is empty."));
         } else {
+            ui.add_space(4.0);
+            let files = state.workspace_files.clone();
             ui.horizontal_wrapped(|ui| {
-                for entry in &state.workspace_files {
-                    ui.label(RichText::new(entry).monospace().size(11.5).color(theme.text));
+                for entry in files {
+                    if pill_button(ui, theme, &entry, false, true).clicked() {
+                        if let Ok(p) = dictator_guard::sanitize::resolve_under(&state.paths.data_dir, &entry)
+                            && let Ok(bytes) = std::fs::read(p)
+                        {
+                            let cap = bytes.len().min(4096);
+                            state.computer_selected_file =
+                                Some((entry, String::from_utf8_lossy(&bytes[..cap]).into_owned()));
+                        }
+                    }
                 }
             });
         }

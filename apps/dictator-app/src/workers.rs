@@ -20,7 +20,9 @@ use crate::agent::{
     resume_agent_turn, run_agent_turn, transcribe_voice_bytes, AgentEnv, AgentTurnOutcome,
     PausedAgentTurn,
 };
-use crate::desktop_os::{apply_dictation_output, spawn_hotkey_watcher, spawn_windows_tray};
+use crate::desktop_os::{
+    apply_dictation_output, play_dictation_tone, spawn_hotkey_watcher, spawn_windows_tray,
+};
 use crate::state::{AppEvent, AppState, BotEvent, ChatMessage, DownloadState};
 
 impl AppState {
@@ -438,9 +440,34 @@ impl AppState {
         });
     }
 
+    pub fn test_dictation_sound(&self) {
+        play_dictation_tone(
+            dictator_dictation::DictationTone::Done,
+            self.config.dictation_sounds,
+            self.config.dictation_sound_volume_pct,
+        );
+    }
+
+    pub fn cancel_dictation(&mut self) {
+        if let Some(cap) = self.capture.take() {
+            let _ = cap.finish();
+            self.dot_scope.stage = DotScopeStage::Done;
+            play_dictation_tone(
+                dictator_dictation::DictationTone::Cancel,
+                self.config.dictation_sounds,
+                self.config.dictation_sound_volume_pct,
+            );
+        }
+    }
+
     pub fn toggle_dictation(&mut self) {
         if let Some(cap) = self.capture.take() {
             self.dot_scope.stage = DotScopeStage::Processing;
+            play_dictation_tone(
+                dictator_dictation::DictationTone::Stop,
+                self.config.dictation_sounds,
+                self.config.dictation_sound_volume_pct,
+            );
             let model_path = Path::new(&self.config.whisper_model).to_path_buf();
             let lang = self.config.speech_language.clone();
             let whisper_bin = self.paths.find_binary(&["whisper-cli", "whisper-cpp", "main"]);
@@ -465,10 +492,20 @@ impl AppState {
                 self.capture = Some(cap);
                 self.dot_scope.stage = DotScopeStage::Recording;
                 self.error = None;
+                play_dictation_tone(
+                    dictator_dictation::DictationTone::Start,
+                    self.config.dictation_sounds,
+                    self.config.dictation_sound_volume_pct,
+                );
             }
             Err(err) => {
                 self.dot_scope.stage = DotScopeStage::Failed;
                 self.error = Some(err.to_string());
+                play_dictation_tone(
+                    dictator_dictation::DictationTone::Error,
+                    self.config.dictation_sounds,
+                    self.config.dictation_sound_volume_pct,
+                );
             }
         }
     }
@@ -665,6 +702,11 @@ impl AppState {
                     self.dot_scope.stage = DotScopeStage::Done;
                     self.last_transcript = text.clone();
                     if !text.is_empty() {
+                        play_dictation_tone(
+                            dictator_dictation::DictationTone::Done,
+                            self.config.dictation_sounds,
+                            self.config.dictation_sound_volume_pct,
+                        );
                         self.record_activity("dictation", "ok", "local whisper transcript");
                         if self.dictation_ai_cleanup && self.proxy_port > 0 {
                             let port = self.proxy_port;
@@ -698,6 +740,11 @@ impl AppState {
                 Err(err) => {
                     self.dot_scope.stage = DotScopeStage::Failed;
                     self.error = Some(err);
+                    play_dictation_tone(
+                        dictator_dictation::DictationTone::Error,
+                        self.config.dictation_sounds,
+                        self.config.dictation_sound_volume_pct,
+                    );
                 }
             },
             AppEvent::TranscriptCleaned(res) => {
@@ -722,6 +769,7 @@ impl AppState {
                 }
             }
             AppEvent::HotkeyDictationToggle => self.toggle_dictation(),
+            AppEvent::HotkeyDictationCancel => self.cancel_dictation(),
             AppEvent::TrayRestoreWindow => self.pending_restore_window = true,
             AppEvent::TrayQuit => self.pending_quit = true,
             AppEvent::IpcCommand(cmd) => self.handle_ipc_command(cmd),
