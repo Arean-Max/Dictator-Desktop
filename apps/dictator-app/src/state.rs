@@ -135,6 +135,7 @@ pub enum AppEvent {
     EngineInstalled { engine: String, result: Result<String, String> },
     HotkeyDictationSet(bool),
     HotkeyDictationToggle,
+    HotkeyDictationCancel,
     TrayRestoreWindow,
     TrayQuit,
 }
@@ -144,6 +145,7 @@ pub struct AppState {
     pub search_query: String,
     pub status_panel_open: bool,
     pub hero_menu_open: bool,
+    pub show_setup_checklist: bool,
     pub active_modal: Option<ModalState>,
     pub orb_spin: f32,
     pub home_tip_idx: Option<usize>,
@@ -243,6 +245,7 @@ pub struct AppState {
     pub mcp_url_input: String,
 
     pub memories: Vec<MemoryRecord>,
+    pub tasks: Vec<dictator_sandbox::TaskRecord>,
     pub memory_kind: MemoryKind,
     pub memory_input: String,
     pub memory_tab: usize,
@@ -255,6 +258,7 @@ pub struct AppState {
 
     pub system_url_input: String,
     pub workspace_files: Vec<String>,
+    pub computer_selected_file: Option<(String, String)>,
 
     pub chat_messages: Vec<ChatMessage>,
     pub chat_input: String,
@@ -308,6 +312,7 @@ impl AppState {
         }
         let local_models = scan_local_models(&paths.models_dir).unwrap_or_default();
         let memories = memory_store.as_ref().and_then(|s| s.list_memories(100).ok()).unwrap_or_default();
+        let tasks = memory_store.as_ref().and_then(|s| s.list_tasks(false, 50).ok()).unwrap_or_default();
         let activities = memory_store.as_ref().and_then(|s| s.recent_activity(120).ok()).unwrap_or_default();
         let vault_has_file = paths.vault_file().exists();
         let proxy_token = Zeroizing::new(random_hex_token());
@@ -323,6 +328,7 @@ impl AppState {
             search_query: String::new(),
             status_panel_open: false,
             hero_menu_open: false,
+            show_setup_checklist: false,
             active_modal: None,
             orb_spin: 0.0,
             home_tip_idx: None,
@@ -418,6 +424,7 @@ impl AppState {
             mcp_name_input: String::new(),
             mcp_url_input: String::new(),
             memories,
+            tasks,
             memory_kind: MemoryKind::Fact,
             memory_input: String::new(),
             memory_tab: 0,
@@ -428,6 +435,7 @@ impl AppState {
             activity_tab: 0,
             system_url_input: "https://github.com/Arean-Max".into(),
             workspace_files: Vec::new(),
+            computer_selected_file: None,
             chat_messages: Vec::new(),
             chat_input: String::new(),
             chat_busy: false,
@@ -520,6 +528,7 @@ impl AppState {
     pub fn reload_memories(&mut self) {
         if let Some(store) = &self.memory_store {
             self.memories = store.list_memories(100).unwrap_or_default();
+            self.tasks = store.list_tasks(false, 50).unwrap_or_default();
         }
     }
 
