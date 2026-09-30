@@ -63,8 +63,10 @@ pub struct HarnessConfig {
     pub dictation_toggle_mode: bool,
     pub dictation_sounds: bool,
     pub dictation_sound_volume_pct: u8,
+    pub dictation_device: String,
     pub dictation_restore_clipboard: bool,
     pub dictation_copy_only: bool,
+    pub custom_instructions: String,
     pub whisper_model: String,
 }
 
@@ -96,8 +98,10 @@ impl Default for HarnessConfig {
             dictation_toggle_mode: false,
             dictation_sounds: true,
             dictation_sound_volume_pct: 50,
+            dictation_device: String::new(),
             dictation_restore_clipboard: true,
             dictation_copy_only: false,
+            custom_instructions: String::new(),
             whisper_model: "tiny".into(),
         }
     }
