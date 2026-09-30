@@ -132,21 +132,33 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 fn provider_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, p: &ModelProvider) {
     let lang = state.config.language;
     let active = state.config.provider == p.id;
+    let has_key = p.is_local
+        || state
+            .read_vault_secret(AppState::secret_name_for_provider(&p.id))
+            .is_some();
     let probe = state.provider_probes.get(&p.id).map(|x| x.0.clone());
     let sub = if active {
         let base = if p.is_local {
             tr(lang, "Используется · Локально · API-ключ не нужен", "Active · Local · API key not required")
-        } else {
+        } else if has_key {
             tr(lang, "Используется · ключ в Секретах", "Active · Key stored in Vault")
+        } else {
+            tr(lang, "Выбран · добавьте API-ключ в Секретах", "Selected · add API key in Secrets")
         };
-        match probe {
-            Some(HealthStatus::Ok) => format!("{base} · Online"),
-            Some(HealthStatus::NoModelsLoaded) => format!("{base} · No models loaded"),
-            Some(HealthStatus::Rejected(_)) => format!("{base} · Rejected"),
-            _ => base.to_string(),
+        if !p.is_local && !has_key {
+            base.to_string()
+        } else {
+            match probe {
+                Some(HealthStatus::Ok) => format!("{base} · Online"),
+                Some(HealthStatus::NoModelsLoaded) => format!("{base} · No models loaded"),
+                Some(HealthStatus::Rejected(_)) => format!("{base} · Rejected"),
+                _ => base.to_string(),
+            }
         }
     } else if p.is_local {
         tr(lang, "Локально · API-ключ не нужен", "Local runtime · Zero cloud uploads").to_string()
+    } else if has_key {
+        tr(lang, "Внешний API · ключ сохранён", "External API · Key in Vault").to_string()
     } else {
         tr(lang, "Внешний API · ключ в Секретах", "External API · Encrypted in Vault").to_string()
     };
@@ -284,6 +296,22 @@ fn draw_behavior_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 if choice_tabs(ui, theme, &u_labels, &mut u_idx) {
                     state.config.auto_unload_idle_secs = unloads[u_idx];
                 }
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Chat),
+            tr(lang, "Инструкции агенту", "Custom Instructions"),
+            Some(tr(lang, "Постоянное правило в системном промпте для чата и Telegram", "Persistent rule appended to the agent system prompt")),
+            |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.config.custom_instructions)
+                        .hint_text(tr(lang, "Напр.: Отвечай кратко и с примерами кода", "e.g. Reply concisely with exact file paths"))
+                        .desired_width(210.0),
+                );
             },
         );
     });

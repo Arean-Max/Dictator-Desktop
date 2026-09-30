@@ -800,6 +800,41 @@ pub fn play_dictation_tone(
     });
 }
 
+pub fn dictation_paste_status() -> (&'static str, bool) {
+    #[cfg(target_os = "windows")]
+    {
+        ("Win32 SendInput + Clipboard ready", true)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let has_cmd = |name: &str| {
+            std::env::var_os("PATH")
+                .map(|p| std::env::split_paths(&p).any(|dir| dir.join(name).is_file()))
+                .unwrap_or(false)
+        };
+        if wayland {
+            if has_cmd("wl-copy") && has_cmd("wtype") {
+                ("Wayland wl-copy + wtype ready", true)
+            } else if has_cmd("wl-copy") {
+                ("wl-copy ready (install wtype for Ctrl+V)", true)
+            } else {
+                ("Install wl-clipboard & wtype for Wayland paste", false)
+            }
+        } else if (has_cmd("xclip") || has_cmd("xsel")) && has_cmd("xdotool") {
+            ("X11 xclip/xdotool ready", true)
+        } else if has_cmd("xclip") || has_cmd("xsel") {
+            ("Clipboard ready (install xdotool for Ctrl+V)", true)
+        } else {
+            ("Install xclip & xdotool for X11 paste", false)
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        ("Clipboard mode", true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
