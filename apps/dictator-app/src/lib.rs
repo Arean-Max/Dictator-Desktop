@@ -41,7 +41,7 @@ pub fn run() -> eframe::Result<()> {
     )
 }
 
-fn build_app_icon() -> egui::IconData {
+pub fn build_app_icon() -> egui::IconData {
     let size = 64u32;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
     let s = size as f32;
