@@ -271,6 +271,10 @@ pub struct AppState {
 impl AppState {
     pub fn bootstrap() -> Self {
         let paths = AppPaths::resolve().expect("failed to resolve app directories");
+        Self::bootstrap_with(paths, true)
+    }
+
+    pub fn bootstrap_with(paths: AppPaths, start_services: bool) -> Self {
         let _ = paths.ensure_dirs();
         let config = HarnessConfig::load(&paths.config_file()).unwrap_or_default();
         let saved_config = config.clone();
@@ -445,7 +449,9 @@ impl AppState {
             chat_pending: None,
         };
         state.refresh_workspace_files();
-        state.start_background_services();
+        if start_services {
+            state.start_background_services();
+        }
         state
     }
 
