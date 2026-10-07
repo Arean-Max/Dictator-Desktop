@@ -20,11 +20,14 @@ pub struct DictatorApp {
 
 impl DictatorApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        fonts::install(&cc.egui_ctx);
-        let state = AppState::bootstrap();
-        *state.ui_ctx.write().unwrap_or_else(|e| e.into_inner()) = Some(cc.egui_ctx.clone());
-        let active_dark = resolve_dark(&cc.egui_ctx, state.config.theme);
-        MonoTheme::from_dark(active_dark).apply(&cc.egui_ctx);
+        Self::from_state(&cc.egui_ctx, AppState::bootstrap())
+    }
+
+    pub fn from_state(ctx: &egui::Context, state: AppState) -> Self {
+        fonts::install(ctx);
+        *state.ui_ctx.write().unwrap_or_else(|e| e.into_inner()) = Some(ctx.clone());
+        let active_dark = resolve_dark(ctx, state.config.theme);
+        MonoTheme::from_dark(active_dark).apply(ctx);
         let last_autostart = state.config.launch_at_login;
         Self {
             state,
