@@ -19,18 +19,28 @@ pub fn sync_launch_at_login(enabled: bool) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    let content = format_autostart_entry(&exe);
+    if !content.is_empty() {
+        let _ = std::fs::write(path, content);
+    }
+}
+
+pub fn format_autostart_entry(exe: &std::path::Path) -> String {
     #[cfg(target_os = "linux")]
     {
-        let content = format!(
+        format!(
             "[Desktop Entry]\nType=Application\nName=Dictator\nExec={} --daemon\nX-GNOME-Autostart-enabled=true\n",
             exe.display()
-        );
-        let _ = std::fs::write(path, content);
+        )
     }
     #[cfg(target_os = "windows")]
     {
-        let content = format!("@echo off\r\nstart \"\" \"{}\" --daemon\r\n", exe.display());
-        let _ = std::fs::write(path, content);
+        format!("@echo off\r\nstart \"\" \"{}\" --daemon\r\n", exe.display())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = exe;
+        String::new()
     }
 }
 
