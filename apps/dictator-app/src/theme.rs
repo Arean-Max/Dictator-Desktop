@@ -67,6 +67,9 @@ impl MonoTheme {
         visuals.selection.bg_fill = self.tile_bg;
         visuals.selection.stroke = Stroke::new(1.0, self.text);
         ctx.set_visuals(visuals);
+        ctx.all_styles_mut(|style| {
+            style.interaction.selectable_labels = false;
+        });
     }
 }
 
