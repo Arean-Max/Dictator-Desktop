@@ -36,7 +36,7 @@ pub struct SandboxOutput {
 }
 
 pub fn detect_backend() -> SandboxBackend {
-    if cfg!(target_os = "linux") && has_bin("bwrap") {
+    if cfg!(target_os = "linux") && bwrap_usable() {
         return SandboxBackend::Bubblewrap;
     }
     if has_bin("podman") {
@@ -46,6 +46,35 @@ pub fn detect_backend() -> SandboxBackend {
         return SandboxBackend::Docker;
     }
     SandboxBackend::Process
+}
+
+fn bwrap_usable() -> bool {
+    let shell = if PathBuf::from("/usr/bin/sh").exists() {
+        "/usr/bin/sh"
+    } else {
+        "/bin/sh"
+    };
+    Command::new("bwrap")
+        .args([
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--ro-bind-try",
+            "/lib",
+            "/lib",
+            "--ro-bind-try",
+            "/lib64",
+            "/lib64",
+            "--ro-bind-try",
+            "/bin",
+            "/bin",
+            "--",
+            shell,
+            "-c",
+            "true",
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 pub fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -82,8 +111,45 @@ fn build_async_command(backend: SandboxBackend, spec: &SandboxSpec) -> AsyncComm
     let mut cmd = match backend {
         SandboxBackend::Bubblewrap => {
             let mut c = AsyncCommand::new("bwrap");
-            c.args(["--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib", "--bind", &ws, "/work", "--chdir", "/work", "--die-with-parent"]);
-            if !spec.internet_access {
+            c.args([
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind-try",
+                "/lib",
+                "/lib",
+                "--ro-bind-try",
+                "/lib64",
+                "/lib64",
+                "--ro-bind-try",
+                "/bin",
+                "/bin",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--tmpfs",
+                "/tmp",
+                "--bind",
+                &ws,
+                "/work",
+                "--chdir",
+                "/work",
+                "--die-with-parent",
+            ]);
+            if spec.internet_access {
+                c.args([
+                    "--ro-bind-try",
+                    "/etc/ssl",
+                    "/etc/ssl",
+                    "--ro-bind-try",
+                    "/etc/ca-certificates",
+                    "/etc/ca-certificates",
+                    "--ro-bind-try",
+                    "/etc/resolv.conf",
+                    "/etc/resolv.conf",
+                ]);
+            } else {
                 c.arg("--unshare-net");
             }
             c.arg("--").arg(&spec.program).args(&spec.args);
@@ -111,6 +177,19 @@ fn build_async_command(backend: SandboxBackend, spec: &SandboxSpec) -> AsyncComm
     cmd.env_clear();
     if let Ok(path) = std::env::var("PATH") {
         cmd.env("PATH", path);
+    }
+    if backend == SandboxBackend::Bubblewrap {
+        cmd.env("HOME", "/work");
+        cmd.env("TMPDIR", "/tmp");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        for key in ["SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "PATHEXT"] {
+            if let Ok(val) = std::env::var(key) {
+                cmd.env(key, val);
+            }
+        }
+        cmd.creation_flags(0x0800_0000);
     }
     for (k, v) in &spec.env {
         cmd.env(k, v);
