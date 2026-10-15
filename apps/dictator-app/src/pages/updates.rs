@@ -87,18 +87,18 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 tr(lang, "Установлена актуальная версия", "Up to date"),
                 info.latest_tag
             ),
-            None => tr(
-                lang,
-                "Локальная сборка 0.1.0 · нулевая телеметрия (MIT)",
-                "Local build 0.1.0 · zero telemetry (MIT)",
-            )
-            .to_string(),
+            None => format!(
+                "{} {} · {} (MIT)",
+                tr(lang, "Сборка", "Build"),
+                env!("CARGO_PKG_VERSION"),
+                tr(lang, "нулевая телеметрия", "zero telemetry")
+            ),
         };
         setting_row(
             ui,
             theme,
             Some(IconKind::Updates),
-            "Dictator 0.1.0",
+            &format!("Dictator {}", env!("CARGO_PKG_VERSION")),
             Some(&detail),
             |ui| {
                 if let Some(info) = &state.app_update_info
