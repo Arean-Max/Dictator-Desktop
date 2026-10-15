@@ -59,6 +59,7 @@ impl AppState {
 }
 
 async fn fetch_latest_app_release() -> Result<AppUpdateInfo, String> {
+    let cur = env!("CARGO_PKG_VERSION");
     let client = http_client()?;
     let resp = client
         .get("https://api.github.com/repos/Arean-Max/Dictator-Desktop/releases/latest")
@@ -69,8 +70,8 @@ async fn fetch_latest_app_release() -> Result<AppUpdateInfo, String> {
     let status = resp.status();
     if status.as_u16() == 404 {
         return Ok(AppUpdateInfo {
-            latest_tag: "v0.1.0".into(),
-            release_url: "https://github.com/Arean-Max/Dictator-Desktop".into(),
+            latest_tag: format!("v{cur}"),
+            release_url: "https://github.com/Arean-Max/Dictator-Desktop/releases".into(),
             notes: "No published GitHub releases yet.".into(),
             update_available: false,
         });
@@ -79,14 +80,15 @@ async fn fetch_latest_app_release() -> Result<AppUpdateInfo, String> {
         return Err(format!("GitHub API HTTP {status}"));
     }
     let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let tag = json["tag_name"].as_str().unwrap_or("v0.1.0").to_string();
+    let fallback_tag = format!("v{cur}");
+    let tag = json["tag_name"].as_str().unwrap_or(&fallback_tag).to_string();
     let html_url = json["html_url"]
         .as_str()
         .unwrap_or("https://github.com/Arean-Max/Dictator-Desktop/releases")
         .to_string();
     let notes = json["body"].as_str().unwrap_or("").to_string();
     let clean = tag.trim_start_matches('v');
-    let update_available = !clean.is_empty() && clean != "0.1.0";
+    let update_available = !clean.is_empty() && clean != cur;
     Ok(AppUpdateInfo {
         latest_tag: tag,
         release_url: html_url,
@@ -102,8 +104,8 @@ async fn install_engine_asset(engine: &str, cache_dir: &Path, bin_dir: &Path) ->
         _ => return Err("unknown engine".into()),
     };
     let client = http_client()?;
-    let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let json: serde_json::Value = client
+    let api_url = format!("https://api.github.com/repos/{repo}/releases?per_page=10");
+    let releases: Vec<serde_json::Value> = client
         .get(api_url)
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -113,9 +115,12 @@ async fn install_engine_asset(engine: &str, cache_dir: &Path, bin_dir: &Path) ->
         .await
         .map_err(|e| e.to_string())?;
 
-    let assets = json["assets"].as_array().ok_or("no release assets found")?;
-    let asset = pick_platform_asset(assets, engine)
-        .ok_or_else(|| format!("no prebuilt {engine} binary archive in latest GitHub release for this OS"))?;
+    let asset = releases
+        .iter()
+        .filter(|rel| !rel["draft"].as_bool().unwrap_or(false))
+        .filter_map(|rel| rel["assets"].as_array())
+        .find_map(|assets| select_platform_asset(assets, engine, cfg!(windows)))
+        .ok_or_else(|| format!("no prebuilt {engine} binary archive in recent GitHub releases for this OS"))?;
     let dl_url = asset["browser_download_url"]
         .as_str()
         .ok_or("missing download URL")?;
@@ -138,18 +143,11 @@ async fn install_engine_asset(engine: &str, cache_dir: &Path, bin_dir: &Path) ->
         .map_err(|e| e.to_string())?;
     std::fs::write(&archive_path, &bytes).map_err(|e| e.to_string())?;
 
-    let status = Command::new("tar")
-        .arg("-xf")
-        .arg(&archive_path)
-        .arg("-C")
-        .arg(&extract_dir)
-        .status()
-        .await
-        .map_err(|e| e.to_string())?;
+    let unpacked = unpack_archive(&archive_path, &extract_dir).await;
     let _ = std::fs::remove_file(&archive_path);
-    if !status.success() {
+    if let Err(err) = unpacked {
         let _ = std::fs::remove_dir_all(&extract_dir);
-        return Err("failed to unpack runtime archive with tar".into());
+        return Err(err);
     }
 
     std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
@@ -161,29 +159,88 @@ async fn install_engine_asset(engine: &str, cache_dir: &Path, bin_dir: &Path) ->
     Ok(format!("installed {engine}"))
 }
 
-fn pick_platform_asset<'a>(assets: &'a [serde_json::Value], _engine: &str) -> Option<&'a serde_json::Value> {
-    let want_ext = if cfg!(windows) { ".zip" } else { ".tar.gz" };
+async fn unpack_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), String> {
+    let mut tar_cmd = Command::new("tar");
+    tar_cmd.arg("-xf").arg(archive_path).arg("-C").arg(extract_dir);
+    #[cfg(target_os = "windows")]
+    {
+        tar_cmd.creation_flags(0x0800_0000);
+    }
+    if tar_cmd.status().await.is_ok_and(|s| s.success()) {
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    if archive_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+        let src = archive_path.to_string_lossy().replace('\'', "''");
+        let dst = extract_dir.to_string_lossy().replace('\'', "''");
+        let mut ps = Command::new("powershell");
+        ps.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("Expand-Archive -LiteralPath '{src}' -DestinationPath '{dst}' -Force"),
+        ]);
+        ps.creation_flags(0x0800_0000);
+        if ps.status().await.is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+    }
+    Err("failed to unpack runtime archive".into())
+}
+
+pub fn select_platform_asset<'a>(
+    assets: &'a [serde_json::Value],
+    _engine: &str,
+    windows: bool,
+) -> Option<&'a serde_json::Value> {
     let score = |name: &str| -> i32 {
         let lower = name.to_ascii_lowercase();
-        let valid_arch = lower.contains("x64") || lower.contains("x86_64") || lower.contains("amd64");
-        let valid_ext = lower.ends_with(".zip") || lower.ends_with(".tar.gz") || lower.ends_with(".tgz");
-        if !valid_arch || !valid_ext {
+        if lower.contains("cudart-")
+            || lower.contains("xcframework")
+            || lower.contains("android")
+            || lower.contains("macos")
+            || lower.contains("s390x")
+            || lower.contains("win32")
+            || lower.contains("arm64")
+            || lower.ends_with("-ui.tar.gz")
+        {
             return -1;
         }
-        let os_ok = if cfg!(windows) {
-            lower.contains("win") && !lower.contains("win-arm")
-        } else {
-            lower.contains("ubuntu") || lower.contains("linux")
-        };
-        if !os_ok {
+        let valid_arch = lower.contains("x64") || lower.contains("x86_64") || lower.contains("amd64");
+        if !valid_arch {
             return -1;
+        }
+        if windows {
+            if !lower.ends_with(".zip") {
+                return -1;
+            }
+            if lower.contains("ubuntu") || lower.contains("linux") {
+                return -1;
+            }
+        } else {
+            let valid_ext = lower.ends_with(".tar.gz") || lower.ends_with(".tgz");
+            if !valid_ext || !(lower.contains("ubuntu") || lower.contains("linux")) {
+                return -1;
+            }
         }
         let mut s = 10;
-        if lower.ends_with(want_ext) {
-            s += 5;
+        if windows && lower.contains("win") {
+            s += 4;
         }
-        if !lower.contains("cuda") && !lower.contains("vulkan") && !lower.contains("sycl") && !lower.contains("rocm") {
+        if lower.contains("-cpu-") {
+            s += 6;
+        }
+        if !lower.contains("cuda")
+            && !lower.contains("vulkan")
+            && !lower.contains("sycl")
+            && !lower.contains("rocm")
+            && !lower.contains("openvino")
+            && !lower.contains("opencl")
+        {
             s += 8;
+        }
+        if !lower.contains("blas") {
+            s += 2;
         }
         if lower.contains("bin") {
             s += 4;
@@ -201,32 +258,42 @@ fn pick_platform_asset<'a>(assets: &'a [serde_json::Value], _engine: &str) -> Op
 }
 
 fn collect_runtime_binaries(src: &Path, dst: &Path, engine: &str) -> std::io::Result<bool> {
+    let canon_src = std::fs::canonicalize(src)?;
     let mut found_main = false;
     let mut stack = vec![src.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir)? {
             let entry = entry?;
-            let meta = std::fs::symlink_metadata(entry.path())?;
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path)?;
             if meta.file_type().is_symlink() {
+                let Ok(resolved) = std::fs::canonicalize(&path) else {
+                    continue;
+                };
+                if !resolved.starts_with(&canon_src) || !resolved.is_file() {
+                    continue;
+                }
+                let Some(fname) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if is_runtime_artifact(&fname, engine) {
+                    copy_runtime_file(&resolved, &dst.join(&fname), fname == engine)?;
+                    if fname == engine || fname == format!("{engine}.exe") {
+                        found_main = true;
+                    }
+                }
                 continue;
             }
             if meta.is_dir() {
-                stack.push(entry.path());
+                stack.push(path);
                 continue;
             }
             let Some(fname) = entry.file_name().to_str().map(str::to_string) else {
                 continue;
             };
-            let is_lib = fname.ends_with(".dll") || fname.contains(".so");
-            let is_bin = fname == engine || fname == format!("{engine}.exe");
-            if is_bin || is_lib {
-                let target = dst.join(&fname);
-                std::fs::copy(entry.path(), &target)?;
-                #[cfg(unix)]
-                if is_bin {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
-                }
+            if is_runtime_artifact(&fname, engine) {
+                let is_bin = fname == engine || fname == format!("{engine}.exe");
+                copy_runtime_file(&path, &dst.join(&fname), is_bin)?;
                 if is_bin {
                     found_main = true;
                 }
@@ -234,6 +301,24 @@ fn collect_runtime_binaries(src: &Path, dst: &Path, engine: &str) -> std::io::Re
         }
     }
     Ok(found_main)
+}
+
+fn is_runtime_artifact(fname: &str, engine: &str) -> bool {
+    let is_lib = fname.ends_with(".dll") || fname.ends_with(".so") || fname.contains(".so.");
+    let is_bin = fname == engine || fname == format!("{engine}.exe");
+    is_bin || is_lib
+}
+
+fn copy_runtime_file(src: &Path, target: &Path, executable: bool) -> std::io::Result<()> {
+    std::fs::copy(src, target)?;
+    #[cfg(unix)]
+    if executable {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+    Ok(())
 }
 
 pub async fn list_mcp_tools(srv: &CustomMcpServer) -> Result<Vec<String>, String> {
@@ -271,12 +356,18 @@ async fn send_mcp_jsonrpc(
     if srv.command.is_empty() {
         return Err("http mcp runtime call requires local stdio command".into());
     }
-    let mut child = Command::new(&srv.command)
+    let mut child_cmd = Command::new(&srv.command);
+    child_cmd
         .args(&srv.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    #[cfg(target_os = "windows")]
+    {
+        child_cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = child_cmd
         .spawn()
         .map_err(|e| format!("failed to spawn {}: {e}", srv.command))?;
 

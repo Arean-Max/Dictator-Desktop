@@ -355,6 +355,25 @@ impl AppState {
         }
     }
 
+    pub fn ensure_local_hf_server_if_needed(&mut self) {
+        if self.config.provider != "hf-local" || self.config.model.is_empty() {
+            return;
+        }
+        if let Some(item) = self
+            .local_models
+            .iter()
+            .find(|m| !m.is_speech && m.id == self.config.model)
+            .cloned()
+        {
+            let llama_bin = self.paths.find_binary(&["llama-server"]);
+            let _ = self
+                .llama_server
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .ensure_started_with_bin(&item.path, 8080, llama_bin.as_deref());
+        }
+    }
+
     pub fn build_agent_env(&self) -> AgentEnv {
         AgentEnv {
             workspace: self.paths.data_dir.clone(),
@@ -396,6 +415,7 @@ impl AppState {
             .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
             .collect();
         let env = self.build_agent_env();
+        self.ensure_local_hf_server_if_needed();
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
             let res = run_agent_turn(env, history, false).await;
@@ -468,6 +488,17 @@ impl AppState {
         }
     }
 
+    pub fn resolve_whisper_model_path(&self) -> PathBuf {
+        let configured = Path::new(&self.config.whisper_model);
+        if configured.is_file() {
+            return configured.to_path_buf();
+        }
+        if let Some(speech) = self.local_models.iter().find(|m| m.is_speech && m.path.is_file()) {
+            return speech.path.clone();
+        }
+        configured.to_path_buf()
+    }
+
     pub fn toggle_dictation(&mut self) {
         if let Some(cap) = self.capture.take() {
             self.dot_scope.stage = DotScopeStage::Processing;
@@ -476,7 +507,7 @@ impl AppState {
                 self.config.dictation_sounds,
                 self.config.dictation_sound_volume_pct,
             );
-            let model_path = Path::new(&self.config.whisper_model).to_path_buf();
+            let model_path = self.resolve_whisper_model_path();
             let lang = self.config.speech_language.clone();
             let whisper_bin = self.paths.find_binary(&["whisper-cli", "whisper-cpp", "main"]);
             let tx = self.tx.clone();
@@ -493,6 +524,40 @@ impl AppState {
                 };
                 let _ = tx.send(AppEvent::WhisperCompleted(res));
             });
+            return;
+        }
+        if !self.binary_available("whisper-cli") {
+            self.dot_scope.stage = DotScopeStage::Failed;
+            self.error = Some(
+                crate::l10n::tr(
+                    self.config.language,
+                    "Сначала установите whisper-cli во вкладке Диктовка или Обновления.",
+                    "Install whisper-cli in Dictation or Updates first.",
+                )
+                .into(),
+            );
+            play_dictation_tone(
+                dictator_dictation::DictationTone::Error,
+                self.config.dictation_sounds,
+                self.config.dictation_sound_volume_pct,
+            );
+            return;
+        }
+        if !self.resolve_whisper_model_path().is_file() {
+            self.dot_scope.stage = DotScopeStage::Failed;
+            self.error = Some(
+                crate::l10n::tr(
+                    self.config.language,
+                    "Сначала скачайте модель Whisper Tiny во вкладке Диктовка.",
+                    "Download the Whisper Tiny model in Dictation first.",
+                )
+                .into(),
+            );
+            play_dictation_tone(
+                dictator_dictation::DictationTone::Error,
+                self.config.dictation_sounds,
+                self.config.dictation_sound_volume_pct,
+            );
             return;
         }
         let dev = self.config.dictation_device.clone();
@@ -539,7 +604,7 @@ impl AppState {
         let policy = self.telegram.policy.clone();
         let lockdown = self.config.lockdown;
         let env = self.build_agent_env();
-        let whisper_model = Path::new(&self.config.whisper_model).to_path_buf();
+        let whisper_model = self.resolve_whisper_model_path();
         let whisper_bin = self.paths.find_binary(&["whisper-cli", "whisper-cpp", "main"]);
         let speech_lang = self.config.speech_language.clone();
         let tx = self.tx.clone();
@@ -653,6 +718,15 @@ impl AppState {
                 match result {
                     Ok(path) => {
                         self.refresh_local_models();
+                        if let Some(item) = self
+                            .local_models
+                            .iter()
+                            .find(|m| m.path.to_string_lossy() == path)
+                            .cloned()
+                            && item.is_speech
+                        {
+                            self.config.whisper_model = path.clone();
+                        }
                         self.record_activity("hf", "ok", &format!("downloaded {path}"));
                         self.notice = Some("Model downloaded cleanly".into());
                     }
