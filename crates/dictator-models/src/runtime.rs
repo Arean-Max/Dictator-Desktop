@@ -92,7 +92,20 @@ impl LocalLlamaServer {
         if let Some(parent) = prog.parent()
             && !parent.as_os_str().is_empty()
         {
+            cmd.current_dir(parent);
             cmd.env("LD_LIBRARY_PATH", parent);
+            #[cfg(target_os = "windows")]
+            if let Some(cur) = std::env::var_os("PATH") {
+                let mut paths = vec![parent.to_path_buf()];
+                paths.extend(std::env::split_paths(&cur));
+                if let Ok(joined) = std::env::join_paths(paths) {
+                    cmd.env("PATH", joined);
+                }
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            cmd.creation_flags(0x0800_0000);
         }
         let child = cmd
             .spawn()

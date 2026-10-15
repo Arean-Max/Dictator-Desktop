@@ -47,7 +47,21 @@ pub fn transcribe_local_whisper_with_bin(
     if let Some(parent) = bin.parent()
         && !parent.as_os_str().is_empty()
     {
+        cmd.current_dir(parent);
         cmd.env("LD_LIBRARY_PATH", parent);
+        #[cfg(target_os = "windows")]
+        if let Some(cur) = std::env::var_os("PATH") {
+            let mut paths = vec![parent.to_path_buf()];
+            paths.extend(std::env::split_paths(&cur));
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("PATH", joined);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
     }
     let out = cmd.output().map_err(|e| CoreError::Io(e.to_string()))?;
     if !out.status.success() {
