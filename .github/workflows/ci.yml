@@ -24,6 +24,27 @@ jobs:
         run: cargo test --workspace
       - name: Build release binaries
         run: cargo build --release --workspace
+      - name: Package Linux archives
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x packaging/linux/build-linux.sh
+          bash packaging/linux/build-linux.sh
+      - name: Package Windows installer and zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $zipDir = "dist\stage-zip"
+          New-Item -ItemType Directory -Force -Path $zipDir | Out-Null
+          Copy-Item target\release\dictator-desktop.exe $zipDir\
+          Copy-Item target\release\dictator.exe $zipDir\
+          Copy-Item LICENSE $zipDir\
+          Copy-Item README.md $zipDir\
+          Compress-Archive -Path "$zipDir\*" -DestinationPath "dist\dictator-desktop-v${ver}-windows-x86_64.zip" -Force
+          Remove-Item -Recurse -Force $zipDir
+          & "C:\Program Files (x86)\NSIS\makensis.exe" "/DVERSION=$ver" packaging\windows\installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -33,4 +54,5 @@ jobs:
             target/release/dictator
             target/release/dictator-desktop.exe
             target/release/dictator.exe
+            dist/*
           if-no-files-found: ignore

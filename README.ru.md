@@ -31,7 +31,13 @@ Dictator Desktop переписывает ядро, локальный LLM-пр�
 
 ## Быстрый старт
 
-### Требования
+### Установка из релизов (Linux и Windows)
+
+- **Windows**: Скачайте `dictator-desktop-v*-windows-x64-setup.exe` (установщик с меню «Пуск», ярлыком, PATH и деинсталлятором) или портативный `windows-x86_64.zip` со страницы [GitHub Releases](https://github.com/Arean-Max/Dictator-Desktop/releases). Контрольные суммы проверяются по `SHA256SUMS.txt`.
+- **Debian / Ubuntu**: Скачайте `dictator-desktop_*_amd64.deb` и установите командой `sudo apt install ./dictator-desktop_*_amd64.deb`.
+- **Fedora / Arch / Другие Linux**: Скачайте `dictator-desktop-v*-linux-x86_64.tar.gz`, распакуйте и запустите `./install.sh` (устанавливает бинарники, иконку и `.desktop`-ярлык в `~/.local`).
+
+### Требования (при сборке из исходников)
 
 - Rust (`1.85+`, edition `2024`)
 - По желанию для дополнительных модулей:
