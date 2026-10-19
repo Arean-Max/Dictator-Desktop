@@ -31,7 +31,13 @@ Dictator Desktop rewrites the core runtime, localhost LLM proxy, secret vault, s
 
 ## Quick Start
 
-### Prerequisites
+### Install from Releases (Linux & Windows)
+
+- **Windows**: Download `dictator-desktop-v*-windows-x64-setup.exe` (installer with Start Menu, Desktop shortcut, PATH integration, and uninstaller) or the portable `windows-x86_64.zip` from [GitHub Releases](https://github.com/Arean-Max/Dictator-Desktop/releases). Verify checksums with `SHA256SUMS.txt`.
+- **Debian / Ubuntu**: Download `dictator-desktop_*_amd64.deb` and run `sudo apt install ./dictator-desktop_*_amd64.deb`.
+- **Fedora / Arch / Other Linux**: Download `dictator-desktop-v*-linux-x86_64.tar.gz`, extract it, and run `./install.sh` (installs user-level binaries, `.desktop` launcher, and icon into `~/.local`).
+
+### Prerequisites (when building from source)
 
 - Rust stable toolchain (`1.85+`, edition `2024`)
 - Optional runtimes depending on what you enable:
