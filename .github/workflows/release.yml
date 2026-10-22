@@ -54,39 +54,13 @@ jobs:
         run: cargo build --release --workspace
       - name: Package and sign Windows installer and zip
         env:
-          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
-          PFX_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         shell: pwsh
         run: |
-          $hasCert = -not [string]::IsNullOrEmpty($env:PFX_B64)
-          $signTool = $null
-          $pfxPath = "$env:RUNNER_TEMP\cert.pfx"
-          if ($hasCert) {
-            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:PFX_B64))
-            $signTool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-            & $signTool sign /f $pfxPath /p $env:PFX_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 target\release\dictator-desktop.exe target\release\dictator.exe
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
           $tag = if ("$env:GITHUB_EVENT_NAME" -eq "workflow_dispatch") { "${{ github.event.inputs.tag }}" } else { "$env:GITHUB_REF_NAME" }
           $ver = $tag.TrimStart('v')
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $zipDir = "dist\stage-zip"
-          New-Item -ItemType Directory -Force -Path $zipDir | Out-Null
-          Copy-Item target\release\dictator-desktop.exe $zipDir\
-          Copy-Item target\release\dictator.exe $zipDir\
-          Copy-Item LICENSE $zipDir\
-          Copy-Item README.md $zipDir\
-          Compress-Archive -Path "$zipDir\*" -DestinationPath "dist\dictator-desktop-v${ver}-windows-x86_64.zip" -Force
-          Remove-Item -Recurse -Force $zipDir
-          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
-          & $makensis "/DVERSION=$ver" packaging\windows\installer.nsi
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($hasCert) {
-            & $signTool sign /f $pfxPath /p $env:PFX_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\dictator-desktop-v${ver}-windows-x64-setup.exe"
-            $code = $LASTEXITCODE
-            Remove-Item $pfxPath -Force
-            if ($code -ne 0) { exit $code }
-          }
+          & ./packaging/windows/build-windows.ps1 -Version $ver
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
