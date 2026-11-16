@@ -30,6 +30,23 @@ pub enum SandboxMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum CustomApiMode {
+    Auto,
+    Chat,
+    Responses,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffort {
+    Auto,
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum UiLanguage {
     En,
     Ru,
@@ -41,7 +58,12 @@ pub struct HarnessConfig {
     pub provider: String,
     pub model: String,
     pub fast_model: String,
+    pub custom_name: String,
     pub custom_base_url: String,
+    pub custom_api: CustomApiMode,
+    pub custom_sends_effort: bool,
+    pub custom_context_window: Option<u32>,
+    pub reasoning_effort: ReasoningEffort,
     pub auto_speed: bool,
     pub max_tokens: u32,
     pub daily_limit: u32,
@@ -76,7 +98,12 @@ impl Default for HarnessConfig {
             provider: "ollama".into(),
             model: String::new(),
             fast_model: String::new(),
+            custom_name: String::new(),
             custom_base_url: String::new(),
+            custom_api: CustomApiMode::Auto,
+            custom_sends_effort: true,
+            custom_context_window: None,
+            reasoning_effort: ReasoningEffort::Auto,
             auto_speed: true,
             max_tokens: 4096,
             daily_limit: 500,
