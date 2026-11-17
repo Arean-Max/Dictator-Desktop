@@ -5,7 +5,7 @@ use dictator_core::CoreError;
 use dictator_guard::sanitize::resolve_under;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HfModelPreset {
@@ -174,31 +174,74 @@ impl HfClient {
             tokio::fs::create_dir_all(parent).await?;
         }
         let url = format!("https://huggingface.co/{repo_id}/resolve/main/{filename}?download=true");
-        let mut req = self.http.get(url);
-        if let Some(t) = token.filter(|s| !s.is_empty()) {
-            req = req.bearer_auth(t);
-        }
-        let mut resp = req
-            .send()
-            .await
-            .map_err(|e| CoreError::Io(e.to_string()))?
-            .error_for_status()
-            .map_err(|e| CoreError::Io(e.to_string()))?;
-        let total = resp.content_length();
         let part_path = safe_target.with_extension("part");
-        let mut file = tokio::fs::File::create(&part_path).await?;
-        let mut hasher = Sha256::new();
-        let mut downloaded = 0u64;
-        while let Some(chunk) = resp.chunk().await.map_err(|e| CoreError::Io(e.to_string()))? {
-            file.write_all(&chunk).await?;
-            hasher.update(&chunk);
-            downloaded += chunk.len() as u64;
-            on_progress(downloaded, total);
+        let mut last_err = CoreError::Io("model download failed".into());
+        let mut completed = false;
+        for attempt in 0..4u32 {
+            let existing = tokio::fs::metadata(&part_path).await.map(|m| m.len()).unwrap_or(0);
+            let mut req = self.http.get(&url);
+            if let Some(t) = token.filter(|s| !s.is_empty()) {
+                req = req.bearer_auth(t);
+            }
+            if existing > 0 {
+                req = req.header(reqwest::header::RANGE, format!("bytes={existing}-"));
+            }
+            match req.send().await {
+                Ok(mut resp) => {
+                    let status = resp.status();
+                    if status.as_u16() == 416 {
+                        let _ = tokio::fs::remove_file(&part_path).await;
+                        last_err = CoreError::Io("range mismatch during download resume".into());
+                        continue;
+                    }
+                    if !status.is_success() {
+                        last_err = CoreError::Io(format!("download failed with HTTP {status}"));
+                        tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt + 1))).await;
+                        continue;
+                    }
+                    let resumed = status.as_u16() == 206 && existing > 0;
+                    let total = resp.content_length().map(|n| if resumed { existing + n } else { n });
+                    let mut file = if resumed {
+                        tokio::fs::OpenOptions::new().append(true).open(&part_path).await?
+                    } else {
+                        tokio::fs::File::create(&part_path).await?
+                    };
+                    let mut downloaded = if resumed { existing } else { 0 };
+                    let mut stream_err = None;
+                    while let Some(chunk_res) = resp.chunk().await.transpose() {
+                        match chunk_res {
+                            Ok(chunk) => {
+                                file.write_all(&chunk).await?;
+                                downloaded += chunk.len() as u64;
+                                on_progress(downloaded, total);
+                            }
+                            Err(err) => {
+                                stream_err = Some(CoreError::Io(err.to_string()));
+                                break;
+                            }
+                        }
+                    }
+                    file.flush().await?;
+                    drop(file);
+                    if let Some(err) = stream_err {
+                        last_err = err;
+                        tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt + 1))).await;
+                        continue;
+                    }
+                    completed = true;
+                    break;
+                }
+                Err(err) => {
+                    last_err = CoreError::Io(err.to_string());
+                    tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt + 1))).await;
+                }
+            }
         }
-        file.flush().await?;
-        drop(file);
+        if !completed {
+            return Err(last_err);
+        }
         if let Some(expected) = expected_sha256 {
-            let actual = hex_lower(&hasher.finalize());
+            let actual = sha256_file(&part_path).await?;
             if !actual.eq_ignore_ascii_case(expected) {
                 let _ = tokio::fs::remove_file(&part_path).await;
                 return Err(CoreError::Permission("sha256 mismatch on downloaded model".into()));
@@ -207,6 +250,20 @@ impl HfClient {
         tokio::fs::rename(&part_path, &safe_target).await?;
         Ok(safe_target)
     }
+}
+
+async fn sha256_file(path: &Path) -> Result<String, CoreError> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex_lower(&hasher.finalize()))
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
