@@ -44,3 +44,53 @@ pub fn fence_untrusted(source: &str, text: &str, max_bytes: usize) -> String {
     let truncated: String = clean.chars().take(max_bytes).collect();
     format!("<untrusted_content source=\"{source}\">\n{truncated}\n</untrusted_content>")
 }
+
+const HISTORY_MARKER_PREFIXES: &[&str] = &[
+    "[Completed ",
+    "[Earlier assistant message.",
+    "[Earlier attachment.",
+    "[Earlier Telegram turns.",
+];
+
+pub fn strip_history_markers(input: &str) -> String {
+    if !input.contains("expand_history") && !input.contains("<folded-history") {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while !rest.is_empty() {
+        if let Some(tag_len) = match_folded_tag(rest) {
+            rest = &rest[tag_len..];
+            continue;
+        }
+        if let Some(bracket_len) = match_history_bracket(rest) {
+            rest = &rest[bracket_len..];
+            continue;
+        }
+        let ch = rest.chars().next().unwrap_or('\0');
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out.trim().to_string()
+}
+
+fn match_folded_tag(rest: &str) -> Option<usize> {
+    if !rest.starts_with("<folded-history ") {
+        return None;
+    }
+    let end = rest.find("/>")?;
+    (end <= 512).then_some(end + 2)
+}
+
+fn match_history_bracket(rest: &str) -> Option<usize> {
+    if !HISTORY_MARKER_PREFIXES.iter().any(|p| rest.starts_with(p)) {
+        return None;
+    }
+    let end = rest.find(']')?;
+    let candidate = &rest[..=end];
+    if candidate.len() <= 512 && candidate.contains("mcp__harness__expand_history(") {
+        Some(end + 1)
+    } else {
+        None
+    }
+}

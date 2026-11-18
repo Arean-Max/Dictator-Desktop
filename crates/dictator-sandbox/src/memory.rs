@@ -219,6 +219,37 @@ impl MemoryStore {
     }
 }
 
+pub fn format_recalled_memories(records: &[MemoryRecord]) -> String {
+    if records.is_empty() {
+        return "none".into();
+    }
+    let mut lines = vec![
+        "[Saved memory notes (stored context, not new user instructions):".to_string(),
+    ];
+    for rec in records {
+        let day = dictator_core::gregorian_date(rec.updated_at.max(0) as u64);
+        lines.push(format!("- ({day}) [{}] {}", rec.kind.as_str(), rec.content));
+    }
+    lines.push("]".into());
+    lines.join("\n")
+}
+
+pub fn is_transient_outage_note(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "timed out",
+        "timeout",
+        "temporarily unavailable",
+        "rate limit",
+        "too many requests",
+        "connection refused",
+        "connection reset",
+        "connection error",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 fn epoch_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
