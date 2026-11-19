@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use dictator_core::{Journal, UsageCounter};
+use dictator_core::{CustomApiMode, Journal, ReasoningEffort, UsageCounter};
 use dictator_models::ModelProvider;
 use dictator_vault::SecretVault;
 use http_body_util::{BodyExt, Full, Limited};
@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
-use crate::policy::{ProxyDecision, ProxyPolicy};
+use crate::policy::{ProxyDecision, ProxyPolicy, ProxyRequestOptions};
 
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 
@@ -28,6 +28,27 @@ pub struct UpstreamTarget {
     pub placeholder_token: Zeroizing<String>,
     pub policy: ProxyPolicy,
     pub daily_limit: u32,
+    pub custom_api: CustomApiMode,
+    pub custom_sends_effort: bool,
+    pub reasoning_effort: ReasoningEffort,
+    pub prompt_cache_key: Option<String>,
+}
+
+impl Default for UpstreamTarget {
+    fn default() -> Self {
+        Self {
+            provider: ModelProvider::builtin().into_iter().next().unwrap(),
+            base_url: "http://127.0.0.1:11434/v1".into(),
+            secret_name: "LOCAL_API_KEY".into(),
+            placeholder_token: Zeroizing::new(String::new()),
+            policy: ProxyPolicy::default(),
+            daily_limit: 500,
+            custom_api: CustomApiMode::Auto,
+            custom_sends_effort: true,
+            reasoning_effort: ReasoningEffort::Auto,
+            prompt_cache_key: None,
+        }
+    }
 }
 
 pub struct ProxyState {
@@ -108,15 +129,44 @@ async fn handle_request(state: Arc<ProxyState>, req: Request<hyper::body::Incomi
     }
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    let query = req.uri().query().map(str::to_string);
     let Ok(collected) = Limited::new(req.into_body(), MAX_BODY_BYTES).collect().await else {
         return error_response(413, "request body too large");
     };
     let raw_bytes = collected.to_bytes();
-    let forward = match target.policy.enforce(&path, &raw_bytes) {
+    let opts = ProxyRequestOptions {
+        provider_id: target.provider.id.clone(),
+        is_custom: target.provider.is_custom,
+        custom_sends_effort: target.custom_sends_effort,
+        reasoning_effort: target.reasoning_effort,
+    };
+    let forward = match target
+        .policy
+        .enforce_with_options(&path, query.as_deref(), &raw_bytes, &opts)
+    {
         ProxyDecision::Forward { path, body, .. } => (path, body),
         ProxyDecision::Reject { status, message } => return error_response(status, &message),
     };
-    forward_upstream(&state, &target, method, &forward.0, forward.1).await
+    forward_upstream(&state, &target, method, &forward.0, query.as_deref(), forward.1).await
+}
+
+fn wants_responses_api(target: &UpstreamTarget, req_body: &[u8]) -> bool {
+    if !(target.provider.id == "openai" || target.provider.is_custom) {
+        return false;
+    }
+    if target.provider.is_custom {
+        match target.custom_api {
+            CustomApiMode::Chat => return false,
+            CustomApiMode::Responses => return true,
+            CustomApiMode::Auto => {}
+        }
+    }
+    let model = serde_json::from_slice::<serde_json::Value>(req_body)
+        .ok()
+        .and_then(|v| v["model"].as_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default();
+    let short = model.rsplit('/').next().unwrap_or("");
+    short.starts_with("gpt-6")
 }
 
 async fn forward_upstream(
@@ -124,16 +174,29 @@ async fn forward_upstream(
     target: &UpstreamTarget,
     method: Method,
     path: &str,
+    query: Option<&str>,
     body: Vec<u8>,
 ) -> Response<Full<Bytes>> {
     let scrubbed_in = state.vault.redact_bytes(&body);
     let is_anthropic = target.provider.id == "anthropic";
+    let use_responses = method == Method::POST && path == "chat/completions" && wants_responses_api(target, &scrubbed_in);
     let (upstream_path, upstream_body) = if is_anthropic && path == "chat/completions" {
         ("messages", translate_openai_to_anthropic(&scrubbed_in))
+    } else if use_responses {
+        (
+            "responses",
+            translate_openai_to_responses(&scrubbed_in, target.prompt_cache_key.as_deref()),
+        )
     } else {
         (path, scrubbed_in)
     };
-    let url = format!("{}/{}", target.base_url.trim_end_matches('/'), upstream_path);
+    let mut url = format!("{}/{}", target.base_url.trim_end_matches('/'), upstream_path);
+    if let Some(q) = query
+        && !q.is_empty()
+    {
+        url.push('?');
+        url.push_str(q);
+    }
     let real_key = state.vault.get(&target.secret_name).unwrap_or_else(|| Zeroizing::new("local".into()));
     let req_method = reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::POST);
     let mut req = state.http.request(req_method, &url).header("content-type", "application/json");
@@ -151,6 +214,8 @@ async fn forward_upstream(
             let clean = state.vault.redact_bytes(&bytes);
             let out_bytes = if is_anthropic && upstream_path == "messages" && (200..300).contains(&status) {
                 translate_anthropic_to_openai(&clean)
+            } else if use_responses && (200..300).contains(&status) {
+                translate_responses_to_openai(&clean)
             } else {
                 clean
             };
@@ -304,6 +369,174 @@ pub fn translate_anthropic_to_openai(raw: &[u8]) -> Vec<u8> {
             "index": 0,
             "message": msg,
             "finish_reason": if resp["stop_reason"] == "tool_use" { "tool_calls" } else { "stop" }
+        }]
+    });
+    serde_json::to_vec(&openai).unwrap_or_else(|_| raw.to_vec())
+}
+
+pub fn translate_openai_to_responses(raw: &[u8], prompt_cache_key: Option<&str>) -> Vec<u8> {
+    let Ok(req) = serde_json::from_slice::<serde_json::Value>(raw) else {
+        return raw.to_vec();
+    };
+    let model = req["model"].as_str().unwrap_or("gpt-5");
+    let mut instructions = Vec::new();
+    let mut input_items = Vec::new();
+    if let Some(msgs) = req["messages"].as_array() {
+        for m in msgs {
+            let role = m["role"].as_str().unwrap_or("user");
+            match role {
+                "system" => {
+                    if let Some(t) = m["content"].as_str()
+                        && !t.trim().is_empty()
+                    {
+                        instructions.push(t.to_string());
+                    }
+                }
+                "assistant" => {
+                    if let Some(t) = m["content"].as_str()
+                        && !t.is_empty()
+                    {
+                        input_items.push(serde_json::json!({
+                            "type": "message",
+                            "role": "assistant",
+                            "content": t
+                        }));
+                    }
+                    if let Some(calls) = m["tool_calls"].as_array() {
+                        for tc in calls {
+                            input_items.push(serde_json::json!({
+                                "type": "function_call",
+                                "call_id": tc["id"].as_str().unwrap_or("call_0"),
+                                "name": tc["function"]["name"].as_str().unwrap_or(""),
+                                "arguments": tc["function"]["arguments"].as_str().unwrap_or("{}"),
+                            }));
+                        }
+                    }
+                }
+                "tool" => {
+                    input_items.push(serde_json::json!({
+                        "type": "function_call_output",
+                        "call_id": m["tool_call_id"].as_str().unwrap_or("call_0"),
+                        "output": m["content"].as_str().unwrap_or(""),
+                    }));
+                }
+                _ => {
+                    input_items.push(serde_json::json!({
+                        "type": "message",
+                        "role": "user",
+                        "content": m["content"].as_str().unwrap_or(""),
+                    }));
+                }
+            }
+        }
+    }
+    let mut payload = serde_json::json!({
+        "model": model,
+        "input": input_items,
+    });
+    if !instructions.is_empty() {
+        payload["instructions"] = serde_json::Value::String(instructions.join("\n\n"));
+    }
+    if let Some(max_tok) = req
+        .get("max_completion_tokens")
+        .or_else(|| req.get("max_tokens"))
+        .and_then(|v| v.as_u64())
+    {
+        payload["max_output_tokens"] = serde_json::Value::from(max_tok);
+    }
+    if let Some(effort) = req["reasoning_effort"].as_str() {
+        payload["reasoning"] = serde_json::json!({ "effort": effort });
+    }
+    if let Some(cache_key) = prompt_cache_key.filter(|s| !s.is_empty()) {
+        payload["prompt_cache_key"] = serde_json::Value::String(cache_key.to_string());
+    }
+    if let Some(tools) = req["tools"].as_array() {
+        let converted: Vec<serde_json::Value> = tools
+            .iter()
+            .filter_map(|t| {
+                let f = t.get("function")?;
+                let mut params = f
+                    .get("parameters")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({ "type": "object", "properties": {}, "additionalProperties": true }));
+                if let Some(obj) = params.as_object_mut()
+                    && !obj.contains_key("additionalProperties")
+                {
+                    obj.insert("additionalProperties".into(), serde_json::Value::Bool(true));
+                }
+                Some(serde_json::json!({
+                    "type": "function",
+                    "name": f["name"],
+                    "description": f.get("description").cloned().unwrap_or(serde_json::json!("")),
+                    "parameters": params,
+                    "strict": f.get("strict").and_then(|v| v.as_bool()).unwrap_or(false),
+                }))
+            })
+            .collect();
+        if !converted.is_empty() {
+            payload["tools"] = serde_json::Value::Array(converted);
+        }
+    }
+    serde_json::to_vec(&payload).unwrap_or_else(|_| raw.to_vec())
+}
+
+pub fn translate_responses_to_openai(raw: &[u8]) -> Vec<u8> {
+    let Ok(resp) = serde_json::from_slice::<serde_json::Value>(raw) else {
+        return raw.to_vec();
+    };
+    let mut text_parts = Vec::new();
+    let mut tool_calls = Vec::new();
+    if let Some(outputs) = resp["output"].as_array() {
+        for item in outputs {
+            match item["type"].as_str() {
+                Some("message") => {
+                    if let Some(contents) = item["content"].as_array() {
+                        for block in contents {
+                            if let Some(t) = block["text"].as_str() {
+                                text_parts.push(t.to_string());
+                            }
+                        }
+                    }
+                }
+                Some("function_call") => {
+                    let id = item["call_id"]
+                        .as_str()
+                        .or_else(|| item["id"].as_str())
+                        .unwrap_or("call_0");
+                    let name = item["name"].as_str().unwrap_or("");
+                    let args = item["arguments"].as_str().unwrap_or("{}");
+                    tool_calls.push(serde_json::json!({
+                        "id": id,
+                        "type": "function",
+                        "function": { "name": name, "arguments": args }
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+    if text_parts.is_empty()
+        && let Some(t) = resp["output_text"].as_str()
+        && !t.is_empty()
+    {
+        text_parts.push(t.to_string());
+    }
+    let mut msg = serde_json::json!({
+        "role": "assistant",
+        "content": if text_parts.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(text_parts.join("\n")) }
+    });
+    if !tool_calls.is_empty() {
+        msg["tool_calls"] = serde_json::Value::Array(tool_calls);
+    }
+    let finish = if msg.get("tool_calls").is_some() { "tool_calls" } else { "stop" };
+    let openai = serde_json::json!({
+        "id": resp.get("id").cloned().unwrap_or(serde_json::json!("resp")),
+        "object": "chat.completion",
+        "model": resp.get("model").cloned().unwrap_or(serde_json::json!("responses")),
+        "choices": [{
+            "index": 0,
+            "message": msg,
+            "finish_reason": finish,
         }]
     });
     serde_json::to_vec(&openai).unwrap_or_else(|_| raw.to_vec())

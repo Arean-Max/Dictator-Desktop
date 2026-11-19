@@ -46,4 +46,10 @@ impl InjectionGuard {
         };
         exp.is_windowed() && !exp.granted_hosts.contains(&host.to_ascii_lowercase())
     }
+
+    pub fn can_remember_always(&self, session: &str) -> bool {
+        self.sessions
+            .get(session)
+            .is_none_or(|exp| !exp.read_outside && !exp.is_tainted() && !exp.guest)
+    }
 }

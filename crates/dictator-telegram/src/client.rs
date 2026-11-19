@@ -102,7 +102,19 @@ impl TelegramBotClient {
     }
 
     pub async fn send_message(&self, chat_id: i64, text: &str) -> Result<i64, CoreError> {
-        let payload = serde_json::json!({ "chat_id": chat_id, "text": text });
+        self.send_message_in_thread(chat_id, None, text).await
+    }
+
+    pub async fn send_message_in_thread(
+        &self,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        text: &str,
+    ) -> Result<i64, CoreError> {
+        let mut payload = serde_json::json!({ "chat_id": chat_id, "text": text });
+        if let Some(tid) = thread_id.filter(|&t| t != 0) {
+            payload["message_thread_id"] = serde_json::json!(tid);
+        }
         self.post_message_call("sendMessage", payload).await
     }
 
@@ -112,16 +124,36 @@ impl TelegramBotClient {
     }
 
     pub async fn send_confirmation(&self, chat_id: i64, title: &str, token: &str) -> Result<i64, CoreError> {
-        let payload = serde_json::json!({
+        self.send_confirmation_with_options(chat_id, None, title, token, None, None).await
+    }
+
+    pub async fn send_confirmation_with_options(
+        &self,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        title: &str,
+        token: &str,
+        always_label: Option<&str>,
+        deny_label: Option<&str>,
+    ) -> Result<i64, CoreError> {
+        let mut rows = vec![vec![
+            serde_json::json!({ "text": "Allow", "callback_data": format!("y:{token}") }),
+            serde_json::json!({ "text": deny_label.unwrap_or("Deny"), "callback_data": format!("n:{token}") }),
+        ]];
+        if let Some(always) = always_label.filter(|s| !s.trim().is_empty()) {
+            rows.push(vec![serde_json::json!({
+                "text": always,
+                "callback_data": format!("a:{token}")
+            })]);
+        }
+        let mut payload = serde_json::json!({
             "chat_id": chat_id,
             "text": title,
-            "reply_markup": {
-                "inline_keyboard": [[
-                    { "text": "Allow", "callback_data": format!("y:{token}") },
-                    { "text": "Deny", "callback_data": format!("n:{token}") }
-                ]]
-            }
+            "reply_markup": { "inline_keyboard": rows }
         });
+        if let Some(tid) = thread_id.filter(|&t| t != 0) {
+            payload["message_thread_id"] = serde_json::json!(tid);
+        }
         self.post_message_call("sendMessage", payload).await
     }
 
@@ -238,6 +270,7 @@ fn parse_update(update_id: i64, item: &serde_json::Value) -> Option<BotUpdate> {
         update_id,
         sender_id: from["id"].as_i64()?,
         chat_id: msg["chat"]["id"].as_i64()?,
+        thread_id: msg.get("message_thread_id").and_then(|v| v.as_i64()),
         chat_type: msg["chat"]["type"].as_str().unwrap_or("").to_string(),
         is_bot: from["is_bot"].as_bool().unwrap_or(false),
         is_edit,
