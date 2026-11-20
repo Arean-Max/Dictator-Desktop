@@ -63,6 +63,7 @@ async fn proxy_injects_vault_key_and_redacts_response() {
         placeholder_token: Zeroizing::new("vm-ephemeral".into()),
         policy: ProxyPolicy { default_model: "qwen3".into(), allowed_models: HashSet::new(), max_tokens: 1024 },
         daily_limit: 5,
+        ..UpstreamTarget::default()
     };
     let state = Arc::new(ProxyState::new(target, vault, Arc::new(UsageCounter::new()), Arc::new(Journal::new(None))).unwrap());
     let (proxy_addr, _h) = start_proxy(0, state).await.unwrap();
