@@ -694,7 +694,7 @@ fn all_pages_themes_languages_and_overlays_render_cleanly() {
     b.clear();
     f.clear();
     collect_texts_and_bounds(&ab_out.shapes, &mut abt, &mut b, &mut f);
-    assert!(abt.iter().any(|t| t.contains("0.1.0")));
+    assert!(abt.iter().any(|t| t.contains(env!("CARGO_PKG_VERSION"))));
     assert!(abt.iter().any(|t| t.contains("Готово")));
 
     app.state.active_modal = Some(ModalState::ModelPicker {
@@ -736,4 +736,29 @@ fn all_pages_themes_languages_and_overlays_render_cleanly() {
         assert!(count_primitives(&mo.shapes) > 10);
     }
     app.state.active_modal = None;
+
+    app.state.config.provider = "custom".into();
+    app.state.model_show_add = true;
+    app.state.section = Section::Model;
+    let cm_out = render_frame(&ctx, &mut app, 980.0, 1400.0);
+    let mut cmt = Vec::new();
+    b.clear();
+    f.clear();
+    collect_texts_and_bounds(&cm_out.shapes, &mut cmt, &mut b, &mut f);
+    assert!(cmt.iter().any(|t| t.contains("Responses")));
+    assert!(cmt.iter().any(|t| t.contains("Глубина размышлений")));
+
+    app.state.vault_pass_input = zeroize::Zeroizing::new("test-passphrase-123".into());
+    app.state.unlock_vault();
+    app.state.telegram_reset_diffs = vec!["enabled reset to off".into()];
+    app.state.telegram.policy.remember_always("read_files", Some("42".into()), None);
+    app.state.section = Section::Telegram;
+    let tg_out = render_frame(&ctx, &mut app, 980.0, 1400.0);
+    let mut tgt = Vec::new();
+    b.clear();
+    f.clear();
+    collect_texts_and_bounds(&tg_out.shapes, &mut tgt, &mut b, &mut f);
+    assert!(tgt.iter().any(|t| t.contains("Сброс разрешений")));
+    assert!(tgt.iter().any(|t| t.contains("Saved Messages")));
+    assert!(tgt.iter().any(|t| t.contains("Разрешено всегда")));
 }
