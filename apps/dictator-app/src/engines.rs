@@ -356,9 +356,16 @@ async fn send_mcp_jsonrpc(
     if srv.command.is_empty() {
         return Err("http mcp runtime call requires local stdio command".into());
     }
+    let env_pairs: Vec<(String, String)> = srv
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    dictator_guard::validate_mcp_env(&env_pairs, &srv.secrets)?;
     let mut child_cmd = Command::new(&srv.command);
     child_cmd
         .args(&srv.args)
+        .envs(srv.env.iter())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -381,7 +388,7 @@ async fn send_mcp_jsonrpc(
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": { "name": "dictator", "version": "0.1.0" }
+            "clientInfo": { "name": "dictator", "version": env!("CARGO_PKG_VERSION") }
         }
     });
     let ready = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
@@ -417,7 +424,7 @@ async fn send_mcp_jsonrpc(
 
 fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent("DictatorDesktop/0.1.0")
+        .user_agent(concat!("DictatorDesktop/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(45))
         .build()
         .map_err(|e| e.to_string())
