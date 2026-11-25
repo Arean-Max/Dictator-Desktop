@@ -5,7 +5,11 @@ pub mod paths;
 pub mod theme;
 pub mod usage;
 
-pub use config::{AgentLane, CustomApiMode, HarnessConfig, ReasoningEffort, SandboxMode, ThemeMode, UiLanguage};
+pub use config::{
+    lockdown_disabled_summary, rotate_backup_file, AgentBackend, AgentLane, ChatGptSessionMeta,
+    CustomApiMode, HarnessConfig, PhoneCallProviderId, ReasoningEffort, SandboxMode, SshMode,
+    ThemeMode, UiLanguage,
+};
 pub use error::CoreError;
 pub use journal::Journal;
 pub use paths::AppPaths;
