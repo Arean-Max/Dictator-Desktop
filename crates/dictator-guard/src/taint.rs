@@ -6,6 +6,7 @@ pub struct Exposure {
     pub read_outside: bool,
     pub guest: bool,
     pub granted_hosts: BTreeSet<String>,
+    pub silenced: bool,
 }
 
 impl Exposure {
@@ -51,5 +52,20 @@ impl InjectionGuard {
         self.sessions
             .get(session)
             .is_none_or(|exp| !exp.read_outside && !exp.is_tainted() && !exp.guest)
+    }
+
+    pub fn record_approval_outcome(&mut self, session: &str, kind: &str, approved: Option<bool>) {
+        if approved.is_none() && kind != "network" && kind != "dns" {
+            self.sessions.entry(session.to_string()).or_default().silenced = true;
+        } else if approved == Some(true) {
+            self.sessions.entry(session.to_string()).or_default().silenced = false;
+        }
+    }
+
+    pub fn is_silenced(&self, session: &str, kind: &str) -> bool {
+        if kind == "network" || kind == "dns" {
+            return false;
+        }
+        self.sessions.get(session).is_some_and(|exp| exp.silenced)
     }
 }
