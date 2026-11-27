@@ -130,3 +130,74 @@ fn anthropic_translation_handles_tools_roundtrip() {
     assert_eq!(oa["choices"][0]["message"]["content"], "Checking.");
     assert_eq!(oa["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "system_status");
 }
+
+#[tokio::test]
+async fn remote_mode_enforces_bearer_before_body_and_route_whitelist() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let svc = service_fn(|req: Request<hyper::body::Incoming>| async move {
+                    let _ = req.into_body().collect().await;
+                    Ok::<_, hyper::Error>(Response::new(Full::new(Bytes::from(r#"{"data":[{"id":"remote-ok"}]}"#))))
+                });
+                let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).await;
+            });
+        }
+    });
+
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("dictator-proxy-remote-{ts}"));
+    let vault = Arc::new(SecretVault::open(dir.join("v.enc"), b"pw".to_vec()).unwrap());
+    let target = UpstreamTarget {
+        provider: ModelProvider::by_id("openai").unwrap(),
+        base_url: format!("http://{upstream_addr}"),
+        secret_name: "MISSING_KEY".into(),
+        placeholder_token: Zeroizing::new("local-token".into()),
+        policy: ProxyPolicy { default_model: "gpt-4o".into(), allowed_models: HashSet::new(), max_tokens: 1024 },
+        daily_limit: 50,
+        remote_mode: true,
+        remote_token: Zeroizing::new("secret-remote-token-64".into()),
+        ..UpstreamTarget::default()
+    };
+    let state = Arc::new(ProxyState::new(target, vault, Arc::new(UsageCounter::new()), Arc::new(Journal::new(None))).unwrap());
+    let (addr, handle) = start_proxy(0, state).await.unwrap();
+    let client = reqwest::Client::new();
+
+    let unauth = client
+        .post(format!("http://{addr}/llm/v1/chat/completions"))
+        .body(r#"{"model":"gpt-4o","messages":[]}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth.status().as_u16(), 401);
+
+    let wrong_route = client
+        .get(format!("http://{addr}/llm/v1/billing"))
+        .bearer_auth("secret-remote-token-64")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_route.status().as_u16(), 404);
+
+    let with_query = client
+        .get(format!("http://{addr}/llm/v1/models?extra=1"))
+        .bearer_auth("secret-remote-token-64")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(with_query.status().as_u16(), 404);
+
+    let ok = client
+        .get(format!("http://{addr}/llm/v1/models"))
+        .bearer_auth("secret-remote-token-64")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status().as_u16(), 200);
+    assert!(ok.text().await.unwrap().contains("remote-ok"));
+
+    handle.abort();
+    let _ = std::fs::remove_dir_all(dir);
+}
