@@ -221,4 +221,165 @@ impl RememberedAnswers {
     pub fn forget(&mut self, kind: &str, subject: &str) -> bool {
         self.entries.remove(&format!("{kind}:{subject}")).is_some()
     }
+
+    pub fn drain_refused_tools(&mut self) -> Vec<String> {
+        let keys: Vec<String> = self
+            .entries
+            .iter()
+            .filter_map(|(k, &v)| (!v && k.starts_with("tool:")).then(|| k.clone()))
+            .collect();
+        let mut drained = Vec::with_capacity(keys.len());
+        for k in keys {
+            self.entries.remove(&k);
+            if let Some(name) = k.strip_prefix("tool:") {
+                drained.push(name.to_string());
+            }
+        }
+        drained
+    }
+}
+
+pub fn parse_action_rule(raw: &str) -> ActionRule {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "allow" => ActionRule::Allow,
+        "never" => ActionRule::Never,
+        _ => ActionRule::Ask,
+    }
+}
+
+pub fn format_action_rule(rule: ActionRule) -> &'static str {
+    match rule {
+        ActionRule::Allow => "allow",
+        ActionRule::Ask => "ask",
+        ActionRule::Never => "never",
+    }
+}
+
+pub fn evaluate_tool_rule(
+    rules: &BTreeMap<String, String>,
+    tool: &str,
+    auto_approve: bool,
+    lockdown: bool,
+    tainted: bool,
+) -> ActionRule {
+    let base = rules
+        .get(tool)
+        .map(|s| parse_action_rule(s))
+        .unwrap_or(ActionRule::Ask);
+    if base == ActionRule::Never {
+        return ActionRule::Never;
+    }
+    if lockdown || tainted {
+        return ActionRule::Ask;
+    }
+    if base == ActionRule::Allow || auto_approve {
+        return ActionRule::Allow;
+    }
+    ActionRule::Ask
+}
+
+pub fn migrate_never_to_tool_rules(
+    remembered: &mut RememberedAnswers,
+    rules: &mut BTreeMap<String, String>,
+) -> bool {
+    let tools = remembered.drain_refused_tools();
+    if tools.is_empty() {
+        return false;
+    }
+    for tool in tools {
+        rules.insert(tool, "never".into());
+    }
+    true
+}
+
+pub fn explain_tool_never_refusal(tool: &str, ru: bool) -> String {
+    if ru {
+        format!("Инструмент {tool} переведён в режим Never на вкладке Плагины. Изменить правило пользователь может в Плагинах.")
+    } else {
+        format!("Tool {tool} is set to Never in Plugins. Tell the user they can re-enable or change it on the Plugins page.")
+    }
+}
+
+pub const UPDATE_HOSTS: &[&str] = &[
+    "github.com",
+    "codeload.github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "nodejs.org",
+    "registry.npmjs.org",
+    "hermes-assets.nousresearch.com",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "huggingface.co",
+    "cdn-lfs.huggingface.co",
+    "cdn-lfs-us-1.huggingface.co",
+    "static.rust-lang.org",
+];
+
+#[derive(Debug, Default, Clone)]
+pub struct UpdateNetworkWindow {
+    open: bool,
+    resolved_ips: BTreeSet<String>,
+    reached: BTreeSet<String>,
+}
+
+impl UpdateNetworkWindow {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.resolved_ips.clear();
+        self.reached.clear();
+    }
+
+    pub fn is_update_host(host: &str) -> bool {
+        let clean = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        UPDATE_HOSTS.contains(&clean.as_str())
+    }
+
+    pub fn note_resolved(&mut self, host: &str, ips: &[String]) {
+        if !self.open || !Self::is_update_host(host) {
+            return;
+        }
+        for ip in ips.iter().take(16) {
+            if self.resolved_ips.len() >= 4096 {
+                break;
+            }
+            self.resolved_ips.insert(ip.trim().to_ascii_lowercase());
+        }
+    }
+
+    pub fn update_reaches(&mut self, host_or_ip: &str, is_updater_unit: bool) -> bool {
+        if !self.open || !is_updater_unit {
+            return false;
+        }
+        let clean = host_or_ip.trim().trim_end_matches('.').to_ascii_lowercase();
+        if Self::is_update_host(&clean) || self.resolved_ips.contains(&clean) {
+            self.reached.insert(clean);
+            return true;
+        }
+        false
+    }
+
+    pub fn reached_hosts(&self) -> Vec<String> {
+        self.reached.iter().cloned().collect()
+    }
+
+    pub fn external_update_host_notice(&self, host: &str, ru: bool) -> Option<String> {
+        if !self.open || !Self::is_update_host(host) {
+            return None;
+        }
+        Some(if ru {
+            format!("Сейчас Dictator обновляет компоненты, и {host} входит в список адресов обновления. Этот запрос пришёл вне процесса самого обновления, поэтому требуется ваше подтверждение.")
+        } else {
+            format!("Dictator is running an update right now, and {host} is one of its package hosts. This request came from outside the update task itself, so your confirmation is required.")
+        })
+    }
 }
