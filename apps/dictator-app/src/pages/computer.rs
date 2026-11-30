@@ -1,4 +1,5 @@
-use dictator_core::SandboxMode;
+use dictator_core::{lockdown_disabled_summary, AgentBackend, HarnessConfig, SandboxMode, SshMode};
+use dictator_sandbox::{ssh_tunnel_argv, SshTunnelTarget};
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Frame, Margin, RichText, Stroke, Ui};
 
 use crate::icons::IconKind;
@@ -8,7 +9,7 @@ use crate::state::AppState;
 use crate::theme::MonoTheme;
 use crate::widgets::{
     bold_text, caption, card, choice_tabs, inset_divider, mono_switch, note, page_header,
-    pill_button, progress_meter, reg_text, segmented_tabs, setting_row,
+    pill_button, primary_pill_button, progress_meter, reg_text, segmented_tabs, setting_row,
 };
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -160,6 +161,8 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     });
             }
         });
+
+    draw_remote_backend_card(ui, theme, state);
 }
 
 fn metric_row(ui: &mut Ui, theme: MonoTheme, icon: IconKind, label: &str, sub: &str, pct: u8) {
@@ -266,6 +269,8 @@ fn draw_workspace(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             });
         });
+
+        ui.add_space(6.0);
         if state.workspace_files.is_empty() {
             note(ui, theme, tr(lang, "Рабочая папка пока пуста.", "Workspace directory is empty."));
         } else {
@@ -284,6 +289,137 @@ fn draw_workspace(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     }
                 }
             });
+        }
+    });
+}
+
+fn draw_remote_backend_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
+    caption(ui, theme, tr(lang, "Удалённый агент по SSH (Remote Hermes)", "Remote Hermes Host (SSH)"));
+    card(ui, theme, |ui| {
+        let mut be_idx = match state.config.backend {
+            AgentBackend::Local => 0,
+            AgentBackend::Remote => 1,
+        };
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Terminal),
+            tr(lang, "Режим выполнения агента", "Agent Backend"),
+            Some(tr(
+                lang,
+                "Remote SSH хранит ключи моделей и политику локально, а задачи шлёт через -L/-R туннель OpenSSH",
+                "Remote mode keeps model keys and guardrails local while forwarding agent and proxy sockets over SSH",
+            )),
+            |ui| {
+                if choice_tabs(ui, theme, &[tr(lang, "Локальный", "Local"), "Remote SSH"], &mut be_idx) {
+                    state.config.backend = if be_idx == 1 {
+                        AgentBackend::Remote
+                    } else {
+                        AgentBackend::Local
+                    };
+                }
+            },
+        );
+        if state.config.is_remote_backend() {
+            inset_divider(ui, theme, 36.0);
+            let mut mode_idx = match state.config.ssh_mode {
+                SshMode::Profile => 0,
+                SshMode::Manual => 1,
+            };
+            setting_row(ui, theme, None, tr(lang, "Режим SSH", "SSH Mode"), None, |ui| {
+                if choice_tabs(ui, theme, &[tr(lang, "Профиль ~/.ssh/config", "SSH Profile"), tr(lang, "Вручную", "Manual")], &mut mode_idx) {
+                    state.config.ssh_mode = if mode_idx == 1 {
+                        SshMode::Manual
+                    } else {
+                        SshMode::Profile
+                    };
+                }
+            });
+            match state.config.ssh_mode {
+                SshMode::Profile => {
+                    ui.horizontal(|ui| {
+                        ui.add_space(36.0);
+                        ui.label(RichText::new("Host Alias:").size(12.0).color(theme.muted));
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut state.config.ssh_profile)
+                                    .hint_text("my-hermes-box")
+                                    .desired_width(160.0),
+                            )
+                            .changed()
+                        {
+                            if let Ok(clean) = HarnessConfig::validate_ssh_destination(&state.config.ssh_profile) {
+                                state.config.ssh_profile = clean;
+                            }
+                        }
+                        if pill_button(ui, theme, tr(lang, "Обновить ~/.ssh/config", "Scan Config"), false, true).clicked() {
+                            state.refresh_ssh_aliases();
+                        }
+                    });
+                    if !state.ssh_aliases.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add_space(36.0);
+                            for alias in state.ssh_aliases.clone() {
+                                if pill_button(ui, theme, &alias, state.config.ssh_profile == alias, true).clicked() {
+                                    state.config.ssh_profile = alias;
+                                }
+                            }
+                        });
+                    }
+                }
+                SshMode::Manual => {
+                    ui.horizontal(|ui| {
+                        ui.add_space(36.0);
+                        ui.add(egui::TextEdit::singleline(&mut state.config.ssh_host).hint_text("host / IP").desired_width(140.0));
+                        ui.add(egui::TextEdit::singleline(&mut state.config.ssh_user).hint_text("user").desired_width(90.0));
+                        ui.add(egui::TextEdit::singleline(&mut state.config.ssh_identity_file).hint_text("~/.ssh/id_ed25519").desired_width(140.0));
+                        ui.add(egui::TextEdit::singleline(&mut state.config.ssh_jump).hint_text("-J jump host").desired_width(110.0));
+                    });
+                }
+            }
+            ui.add_space(4.0);
+            if let Ok(Some(target)) = SshTunnelTarget::from_config(&state.config) {
+                let argv = ssh_tunnel_argv(
+                    &target,
+                    "127.0.0.1:8642",
+                    state.config.remote_agent_port,
+                    &format!("127.0.0.1:{}", state.proxy_port.max(state.config.remote_proxy_port)),
+                    state.config.remote_proxy_port,
+                );
+                ui.label(RichText::new(format!("ssh {}", argv.join(" "))).monospace().size(10.5).color(theme.muted));
+            }
+            inset_divider(ui, theme, 36.0);
+            setting_row(
+                ui,
+                theme,
+                None,
+                tr(lang, "Скрипт настройки на сервере", "Remote Credentials Setup Script"),
+                Some(tr(lang, "Передаёт токены через env-файл 0600 без аргументов CLI", "Writes API_SERVER_KEY & DICTATOR_PROXY_TOKEN cleanly via 0600 env file")),
+                |ui| {
+                    if primary_pill_button(ui, theme, tr(lang, "Сгенерировать скрипт", "Generate Script"), true).clicked() {
+                        state.generate_remote_credentials();
+                    }
+                    if !state.remote_credentials_script.is_empty()
+                        && pill_button(ui, theme, tr(lang, "Копировать", "Copy Script"), false, true).clicked()
+                    {
+                        ui.ctx().copy_text(state.remote_credentials_script.clone());
+                        state.notice = Some(tr(lang, "Скрипт скопирован", "Copied setup script").into());
+                    }
+                },
+            );
+            if !state.remote_credentials_script.is_empty() {
+                ui.add(
+                    egui::TextEdit::multiline(&mut state.remote_credentials_script)
+                        .font(egui::FontId::monospace(10.5))
+                        .desired_rows(6)
+                        .desired_width(ui.available_width()),
+                );
+            }
+            if state.config.lockdown {
+                let summary = lockdown_disabled_summary(true, lang).join("\n");
+                note(ui, theme, &summary);
+            }
         }
     });
 }

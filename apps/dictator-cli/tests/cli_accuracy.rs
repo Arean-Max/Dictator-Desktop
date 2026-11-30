@@ -52,4 +52,13 @@ fn cli_doctor_models_and_mcp_stdio_accuracy() {
     assert_eq!(lines.len(), 2);
     assert!(lines[0]["result"]["content"][0]["text"].as_str().unwrap().contains("telemetry"));
     assert!(lines[1].get("error").is_some());
+
+    let cred_out = Command::new(bin)
+        .args(["remote-credentials", "--script"])
+        .output()
+        .unwrap();
+    assert!(cred_out.status.success());
+    let cred_txt = String::from_utf8_lossy(&cred_out.stdout);
+    assert!(cred_txt.contains("hermes profile create dictator"));
+    assert!(cred_txt.contains("DICTATOR_PROXY_TOKEN"));
 }
