@@ -52,6 +52,8 @@ pub enum IconKind {
     Gmail,
     Cloudflare,
     Todoist,
+    Speko,
+    Phone,
 }
 
 pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) {
@@ -376,6 +378,47 @@ pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) 
         IconKind::Gmail => draw_svg_path(painter, rect.shrink(0.25), SVG_GMAIL, color),
         IconKind::Cloudflare => draw_svg_path(painter, rect.shrink(0.25), SVG_CLOUDFLARE, color),
         IconKind::Todoist => draw_svg_path(painter, rect.shrink(0.25), SVG_TODOIST, color),
+        IconKind::Speko => {
+            let pattern: [(i32, i32); 9] = [
+                (1, 0),
+                (2, 0),
+                (0, 1),
+                (1, 2),
+                (2, 2),
+                (2, 3),
+                (0, 4),
+                (1, 4),
+                (2, 1),
+            ];
+            let step = (s * 2.0) / 5.0;
+            let x0 = c.x - s * 0.65;
+            let y0 = c.y - s * 0.85;
+            let cell = step * 0.82;
+            for (gx, gy) in pattern {
+                if (gx, gy) == (2, 1) {
+                    continue;
+                }
+                let r = Rect::from_min_size(
+                    pos2(x0 + gx as f32 * step * 0.88, y0 + gy as f32 * step * 0.88),
+                    vec2(cell, cell),
+                );
+                painter.rect_filled(r, CornerRadius::same(1), color);
+            }
+        }
+        IconKind::Phone => {
+            let handset = vec![
+                pos2(c.x - s * 0.56, c.y - s * 0.42),
+                pos2(c.x - s * 0.24, c.y - s * 0.56),
+                pos2(c.x - s * 0.14, c.y - s * 0.18),
+                pos2(c.x + s * 0.18, c.y + s * 0.14),
+                pos2(c.x + s * 0.56, c.y + s * 0.24),
+                pos2(c.x + s * 0.42, c.y + s * 0.56),
+                pos2(c.x - s * 0.04, c.y + s * 0.36),
+                pos2(c.x - s * 0.36, c.y + s * 0.04),
+            ];
+            painter.add(egui::Shape::line(handset, stroke));
+            painter.circle_filled(pos2(c.x + s * 0.38, c.y - s * 0.38), s * 0.12, color);
+        }
     }
 }
 

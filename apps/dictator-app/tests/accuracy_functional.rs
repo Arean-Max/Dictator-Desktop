@@ -786,3 +786,87 @@ fn upstream_sync_security_endpoints_and_telegram_rules() {
     assert!(dictator_proxy::compaction_trigger_tokens(16_384) < 16_384);
     assert_eq!(dictator_core::gregorian_date(0), "1970-01-01");
 }
+
+#[test]
+fn remote_ssh_phone_update_window_and_never_rules() {
+    assert!(HarnessConfig::validate_ssh_destination("-oProxyCommand=evil").is_err());
+    assert_eq!(HarnessConfig::validate_ssh_destination("prod-host").unwrap(), "prod-host");
+
+    let tmp = TempDir::new("v021-remote");
+    let ssh_dir = tmp.root.join("ssh");
+    let conf_d = ssh_dir.join("conf.d");
+    std::fs::create_dir_all(&conf_d).unwrap();
+    std::fs::write(
+        ssh_dir.join("config"),
+        format!("Include conf.d/{}.conf\nHost primary-box\n  HostName 10.1.0.5\nHost *\n  User ignored\n", '*'),
+    )
+    .unwrap();
+    std::fs::write(
+        conf_d.join("work.conf"),
+        "Host backup-box\n  HostName 10.1.0.6\n",
+    )
+    .unwrap();
+    let aliases = dictator_sandbox::parse_ssh_config_aliases(Some(&ssh_dir.join("config")), &tmp.root);
+    assert_eq!(aliases, vec!["backup-box", "primary-box"]);
+
+    let mut cfg = HarnessConfig::default();
+    cfg.set_kv("backend", "remote").unwrap();
+    cfg.set_kv("sshProfile", "primary-box").unwrap();
+    let target = dictator_sandbox::SshTunnelTarget::from_config(&cfg).unwrap().unwrap();
+    let argv = dictator_sandbox::ssh_tunnel_argv(&target, "127.0.0.1:8642", 8642, "127.0.0.1:8080", 8080);
+    assert!(argv.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
+    assert!(argv.windows(2).any(|w| w == ["-o", "ForwardAgent=no"]));
+    assert!(argv.windows(2).any(|w| w == ["-o", "ForwardX11=no"]));
+    assert!(argv.windows(2).any(|w| w == ["-o", "PermitLocalCommand=no"]));
+    assert!(!argv.iter().any(|a| a.contains("accept-new")));
+
+    let script = dictator_sandbox::build_remote_credentials_script("aa".repeat(32).as_str(), "bb".repeat(32).as_str(), 8642, 8080);
+    assert!(script.contains("umask 077"));
+    assert!(script.contains("DICTATOR_PROXY_TOKEN"));
+    assert!(script.contains("http://127.0.0.1:8080/llm/v1"));
+
+    let oc = dictator_sandbox::ensure_workspace_opencode_config(&tmp.root).unwrap();
+    let oc_txt = std::fs::read_to_string(oc).unwrap();
+    assert!(oc_txt.contains("external_directory"));
+
+    let mut win = dictator_guard::UpdateNetworkWindow::default();
+    assert!(!win.update_reaches("github.com", true));
+    win.open();
+    assert!(win.update_reaches("github.com", true));
+    assert!(!win.update_reaches("github.com", false));
+    assert!(win.external_update_host_notice("registry.npmjs.org", false).is_some());
+
+    let mut ig = dictator_guard::InjectionGuard::default();
+    ig.mark_private("dm");
+    ig.mark_outside("dm");
+    ig.record_approval_outcome("dm", "network", None);
+    assert!(!ig.is_silenced("dm", "network"));
+
+    let mut state = AppState::bootstrap_with(tmp.paths(), false);
+    state.telegram.remembered.set("tool", "run_command", false);
+    assert!(dictator_guard::migrate_never_to_tool_rules(&mut state.telegram.remembered, &mut state.config.tool_rules));
+    assert_eq!(state.config.tool_rules.get("run_command").map(String::as_str), Some("never"));
+
+    assert_eq!(
+        dictator_guard::evaluate_tool_rule(&state.config.tool_rules, "run_command", true, false, false),
+        dictator_guard::ActionRule::Never
+    );
+
+    let b1 = dictator_core::rotate_backup_file(&tmp.root.join("telegram.backup.json"), b"one").unwrap();
+    let b2 = dictator_core::rotate_backup_file(&tmp.root.join("telegram.backup.json"), b"two").unwrap();
+    let b3 = dictator_core::rotate_backup_file(&tmp.root.join("telegram.backup.json"), b"three").unwrap();
+    assert_ne!(b1, b2);
+    assert_ne!(b2, b3);
+    let b4 = dictator_core::rotate_backup_file(&tmp.root.join("telegram.backup.json"), b"four").unwrap();
+    assert!(b4 == b2 || b4 == b3);
+    assert_eq!(std::fs::read(&b1).unwrap(), b"one");
+
+    state.config.chatgpt_meta.client_id = "cid-1".into();
+    state.config.chatgpt_meta.has_active_session = true;
+    assert!(state.config.chatgpt_meta.reauthorizes_same_account());
+    state.reset_chatgpt_account();
+    assert!(!state.config.chatgpt_meta.reauthorizes_same_account());
+
+    state.switch_phone_provider(dictator_core::PhoneCallProviderId::Speko);
+    assert_eq!(state.config.phone_provider, dictator_core::PhoneCallProviderId::Speko);
+}
