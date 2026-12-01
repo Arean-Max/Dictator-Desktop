@@ -257,6 +257,7 @@ fn icon_and_svg_brand_accuracy() {
         IconKind::Ollama, IconKind::HuggingFace, IconKind::GitHub, IconKind::Notion,
         IconKind::Linear, IconKind::Figma, IconKind::Discord, IconKind::Vercel,
         IconKind::Supabase, IconKind::Gmail, IconKind::Cloudflare, IconKind::Todoist,
+        IconKind::Speko, IconKind::Phone,
     ];
 
     let ctx = egui::Context::default();
@@ -761,4 +762,37 @@ fn all_pages_themes_languages_and_overlays_render_cleanly() {
     assert!(tgt.iter().any(|t| t.contains("Сброс разрешений")));
     assert!(tgt.iter().any(|t| t.contains("Saved Messages")));
     assert!(tgt.iter().any(|t| t.contains("Разрешено всегда")));
+
+    app.state.plugins_tab = 0;
+    app.state.section = Section::Plugins;
+    let pl_out = render_frame(&ctx, &mut app, 980.0, 2200.0);
+    let mut plt = Vec::new();
+    b.clear();
+    f.clear();
+    collect_texts_and_bounds(&pl_out.shapes, &mut plt, &mut b, &mut f);
+    assert!(plt.iter().any(|t| t.contains("Speko")));
+    assert!(plt.iter().any(|t| t.contains("Bland AI")));
+    assert!(plt.iter().any(|t| t.contains("Права локальных инструментов")));
+
+    app.state.config.backend = dictator_core::AgentBackend::Remote;
+    app.state.config.ssh_profile = "prod-hermes".into();
+    app.state.computer_tab = 0;
+    app.state.section = Section::Computer;
+    let cp_out = render_frame(&ctx, &mut app, 980.0, 1400.0);
+    let mut cpt = Vec::new();
+    b.clear();
+    f.clear();
+    collect_texts_and_bounds(&cp_out.shapes, &mut cpt, &mut b, &mut f);
+    assert!(cpt.iter().any(|t| t.contains("Remote SSH")));
+    assert!(cpt.iter().any(|t| t.contains("Сгенерировать скрипт")));
+
+    app.state.deep_memory_install =
+        dictator_app::state::DeepMemoryInstallState::Failed("sqlite disk busy".into());
+    app.state.section = Section::Memory;
+    let mem_out = render_frame(&ctx, &mut app, 980.0, 1200.0);
+    let mut memt = Vec::new();
+    b.clear();
+    f.clear();
+    collect_texts_and_bounds(&mem_out.shapes, &mut memt, &mut b, &mut f);
+    assert!(memt.iter().any(|t| t.contains("Повторить")));
 }

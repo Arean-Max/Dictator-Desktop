@@ -31,10 +31,15 @@ impl AppState {
     }
 
     pub fn install_runtime_engine(&mut self, engine: &str) {
+        if self.config.is_remote_backend() {
+            self.error = Some("Local runtime installs are unavailable when running in Remote SSH mode".into());
+            return;
+        }
         let engine_name = engine.to_string();
         let cache_dir = self.paths.cache_dir.clone();
         let bin_dir = self.paths.bin_dir();
         let tx = self.tx.clone();
+        self.update_window.open();
         self.notice = Some(format!("Downloading {engine_name}..."));
         self.runtime.spawn(async move {
             let result = install_engine_asset(&engine_name, &cache_dir, &bin_dir).await;
