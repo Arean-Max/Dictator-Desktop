@@ -3,7 +3,9 @@ use std::io::{BufRead, Write};
 use dictator_core::{AppPaths, HarnessConfig};
 use dictator_ipc::{handle_mcp_request, send_ipc, IpcRequest};
 use dictator_models::{curated_presets, scan_local_models, HfClient};
-use dictator_sandbox::{detect_backend, host_memory_stats};
+use dictator_sandbox::{
+    build_remote_credentials_script, detect_backend, generate_hex_secret_64, host_memory_stats,
+};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -39,10 +41,49 @@ async fn run(args: Vec<String>) -> Result<(), String> {
         Some("models") => print_models(&paths, &cfg),
         Some("hf") => run_hf(&args[1..], &paths).await,
         Some("mcp") => run_mcp(&paths, &cfg),
+        Some("config") => run_config(&args[1..], &paths),
+        Some("remote-credentials") => run_remote_credentials(&args[1..], &cfg),
         _ => {
-            println!("usage: dictator <doctor|status|start|stop|dictate|show [section]|use <provider> [model]|models|hf search|hf pull|mcp>");
+            println!("usage: dictator <doctor|status|start|stop|dictate|show [section]|use <provider> [model]|models|hf search|hf pull|mcp|config set <k> <v>|remote-credentials --script>");
             Ok(())
         }
+    }
+}
+
+fn run_config(args: &[String], paths: &AppPaths) -> Result<(), String> {
+    let mut cfg = HarnessConfig::load(&paths.config_file()).unwrap_or_default();
+    match args.first().map(String::as_str) {
+        Some("set") => {
+            let key = args.get(1).ok_or("usage: dictator config set <key> <value>")?;
+            let val = args.get(2).ok_or("usage: dictator config set <key> <value>")?;
+            cfg.set_kv(key, val).map_err(|e| e.to_string())?;
+            cfg.save(&paths.config_file()).map_err(|e| e.to_string())?;
+            println!("updated {key}");
+            Ok(())
+        }
+        Some("get") => {
+            let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+            println!("{json}");
+            Ok(())
+        }
+        _ => Err("usage: dictator config <get | set <key> <value>>".into()),
+    }
+}
+
+fn run_remote_credentials(args: &[String], cfg: &HarnessConfig) -> Result<(), String> {
+    if args.iter().any(|a| a == "--script") {
+        let agent_key = generate_hex_secret_64();
+        let proxy_token = generate_hex_secret_64();
+        let script = build_remote_credentials_script(
+            &agent_key,
+            &proxy_token,
+            cfg.remote_agent_port,
+            cfg.remote_proxy_port,
+        );
+        print!("{script}");
+        Ok(())
+    } else {
+        Err("usage: dictator remote-credentials --script".into())
     }
 }
 
