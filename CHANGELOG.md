@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.1 - 2026-12-10
+
+### Full Cross-Platform Upstream Parity (Speko, Phone Calls, Remote SSH & Guardrails)
+- **Speko Online App & Phone Calls (`Bland AI` & `SpekoProvider`)**: Added Speko (`https://dictator.speko.ai/mcp`) to Connected Apps with custom pixel S icon and bilingual descriptions, plus `Phone Calls` service configuration on Plugins supporting provider selection (`Bland AI` / `Speko`), per-provider encrypted Vault API keys (`PHONE_BLAND_API_KEY` / `PHONE_SPEKO_API_KEY`), caller numbers, live balance/key checks, `phone_call` agent tool, and call provider ledger tracking.
+- **Remote Hermes Host over SSH**: Added `AgentBackend::Remote` (`Local` / `Remote SSH`), OpenSSH config parser supporting recursive `Include` directives and alias discovery, hardened non-interactive `ssh_tunnel_argv` (`BatchMode=yes`, `ForwardAgent=no`, `ForwardX11=no`, `PermitLocalCommand=no`, without trusting unknown host keys automatically), `dictator remote-credentials --script` + `dictator config set`, and strict pre-body bearer auth + route allowlisting (`/llm/v1/chat/completions`, `/llm/v1/models`) in `dictator-proxy`.
+- **Approval Queue, Update Host Window & Local Tool `Never` Rules**: Replaced single pending confirmation with a FIFO `PendingChatConfirm` queue (`1 / N` badge) so unanswered cards never hide subsequent requests, added `UpdateNetworkWindow` package-host allowance and out-of-band warnings during engine installs, added explicit `Never` option on confirmation prompts + `Plugins` tool rule controls with automatic migration of prior tool refusals and clear agent explanations.
+- **Deep Memory Progress, Account Switching & Backup Rotation**: Added `DeepMemoryInstallState` progress and retry (`Try Again`) UI on `Memory`, `Reset Account` OAuth registration/workspace cleanup for switching ChatGPT accounts, 3-slot backup rotation (`-2`, `-3`) preserving earliest copies, inline attachment failure diagnostics, and sandbox workspace `opencode.json` directory permissions.
+
 ## v0.2.0 - 2026-12-10
 
 ### Upstream Sync (TelegramMessenger/Dictator Dec 4 - Dec 9)
