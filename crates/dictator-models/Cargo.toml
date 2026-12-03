@@ -1,0 +1,12 @@
+[package]
+name = "dictator-models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+dictator-core = { path = "../dictator-core" }
+dictator-guard = { path = "../dictator-guard" }
+serde.workspace = true
