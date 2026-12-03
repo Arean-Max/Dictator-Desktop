@@ -1,0 +1,33 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use dictator_sandbox::{
+    host_memory_stats, list_workspace_dir, open_https_url, truncate_chars, ActivityEntry, MemoryKind,
+    MemoryStore,
+};
+
+#[test]
+fn sqlite_memory_activity_and_host_guards() {
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("dictator-sandbox-test-{ts}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("note.txt"), b"ok").unwrap();
+
+    let store = MemoryStore::open(&dir.join("state.db")).unwrap();
+    let id = store.add_memory(MemoryKind::Preference, "Prefer local Qwen3", "user").unwrap();
+    assert_eq!(store.list_memories(10).unwrap()[0].content, "Prefer local Qwen3");
+    store.forget_memory(id).unwrap();
+    assert!(store.list_memories(10).unwrap().is_empty());
+
+    store.log_activity("send_message", "blocked", "secret chat").unwrap();
+    let logs: Vec<ActivityEntry> = store.recent_activity(10).unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].outcome, "blocked");
+
+    assert!(open_https_url("http://example.com").is_err());
+    assert!(open_https_url("https://169.254.169.254/").is_err());
+    assert!(list_workspace_dir(&dir, "../etc").is_err());
+    assert_eq!(list_workspace_dir(&dir, ".").unwrap(), vec!["note.txt", "state.db"]);
+    assert!(truncate_chars("abcdef", 3).contains("[truncated 3 chars]"));
+    assert!(host_memory_stats().total_mb > 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
