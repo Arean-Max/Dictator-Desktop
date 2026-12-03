@@ -9,8 +9,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Privacy.accent(),
-        Section::Privacy.glyph(),
+        Section::Privacy.icon(),
         "Privacy & Security",
         "Zero telemetry audit, network isolation, and emergency lockdown control",
     );

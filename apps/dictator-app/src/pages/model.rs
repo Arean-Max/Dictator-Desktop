@@ -12,8 +12,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Model.accent(),
-        Section::Model.glyph(),
+        Section::Model.icon(),
         "Models",
         "2-click local runtimes, Hugging Face GGUF downloads, and resource caps",
     );

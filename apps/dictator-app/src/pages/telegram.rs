@@ -12,8 +12,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Telegram.accent(),
-        Section::Telegram.glyph(),
+        Section::Telegram.icon(),
         "Telegram",
         "Official @BotFather Bot API connection with zero MTProto session risk",
     );

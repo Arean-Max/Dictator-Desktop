@@ -10,8 +10,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     page_header(
         ui,
         theme,
-        Section::Plugins.accent(),
-        Section::Plugins.glyph(),
+        Section::Plugins.icon(),
         "Plugins",
         "Built-in local capabilities and custom MCP endpoints",
     );
