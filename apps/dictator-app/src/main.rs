@@ -1,6 +1,8 @@
 mod dot_scope_view;
 mod section;
+mod sidebar;
 mod state;
+mod status_panel;
 mod theme;
 mod widgets;
 mod workers;
