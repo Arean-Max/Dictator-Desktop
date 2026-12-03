@@ -9,6 +9,7 @@ members = [
     "crates/dictator-telegram",
     "crates/dictator-dictation",
     "crates/dictator-sandbox",
+    "crates/dictator-ipc",
 ]
 
 [workspace.package]
