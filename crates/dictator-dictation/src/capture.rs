@@ -86,13 +86,98 @@ fn record_loop(stop: &AtomicBool, meter: &AtomicU32) -> Result<Vec<f32>, CoreErr
     Ok(samples)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
 fn record_loop(stop: &AtomicBool, meter: &AtomicU32) -> Result<Vec<f32>, CoreError> {
-    let mut samples = Vec::new();
-    while !stop.load(Ordering::Acquire) && samples.len() < MAX_RECORD_SAMPLES {
-        update_meter(meter, &[]);
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        samples.clear();
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct WaveFormatEx {
+        format_tag: u16,
+        channels: u16,
+        samples_per_sec: u32,
+        avg_bytes_per_sec: u32,
+        block_align: u16,
+        bits_per_sample: u16,
+        cb_size: u16,
     }
+
+    #[repr(C)]
+    struct WaveHdr {
+        data: *mut u8,
+        buffer_len: u32,
+        bytes_recorded: u32,
+        user: usize,
+        flags: u32,
+        loops: u32,
+        next: *mut c_void,
+        reserved: usize,
+    }
+
+    type WaveOpen = unsafe extern "system" fn(*mut *mut c_void, u32, *const WaveFormatEx, usize, usize, u32) -> u32;
+    type WaveHdrFn = unsafe extern "system" fn(*mut c_void, *mut WaveHdr, u32) -> u32;
+    type WaveCtrl = unsafe extern "system" fn(*mut c_void) -> u32;
+
+    let lib = unsafe { libloading::Library::new("winmm.dll") }
+        .map_err(|e| CoreError::Io(format!("winmm unavailable: {e}")))?;
+    let open: libloading::Symbol<WaveOpen> = unsafe { lib.get(b"waveInOpen\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
+    let prep: libloading::Symbol<WaveHdrFn> = unsafe { lib.get(b"waveInPrepareHeader\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
+    let add: libloading::Symbol<WaveHdrFn> = unsafe { lib.get(b"waveInAddBuffer\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
+    let unprep: libloading::Symbol<WaveHdrFn> = unsafe { lib.get(b"waveInUnprepareHeader\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
+    let start: libloading::Symbol<WaveCtrl> = unsafe { lib.get(b"waveInStart\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
+    let stop_fn: libloading::Symbol<WaveCtrl> = unsafe { lib.get(b"waveInStop\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
+    let close: libloading::Symbol<WaveCtrl> = unsafe { lib.get(b"waveInClose\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
+
+    let fmt = WaveFormatEx {
+        format_tag: 1,
+        channels: 1,
+        samples_per_sec: SAMPLE_RATE,
+        avg_bytes_per_sec: SAMPLE_RATE * 2,
+        block_align: 2,
+        bits_per_sample: 16,
+        cb_size: 0,
+    };
+    let mut dev: *mut c_void = std::ptr::null_mut();
+    if unsafe { open(&mut dev, u32::MAX, &fmt, 0, 0, 0) } != 0 {
+        return Err(CoreError::Io("waveInOpen failed".into()));
+    }
+    let mut pcm = vec![0i16; 480];
+    let mut hdr = WaveHdr {
+        data: pcm.as_mut_ptr().cast(),
+        buffer_len: 960,
+        bytes_recorded: 0,
+        user: 0,
+        flags: 0,
+        loops: 0,
+        next: std::ptr::null_mut(),
+        reserved: 0,
+    };
+    let hdr_size = std::mem::size_of::<WaveHdr>() as u32;
+    let mut samples = Vec::with_capacity(SAMPLE_RATE as usize * 4);
+    let _ = unsafe { start(dev) };
+    while !stop.load(Ordering::Acquire) && samples.len() < MAX_RECORD_SAMPLES {
+        hdr.flags = 0;
+        hdr.bytes_recorded = 0;
+        if unsafe { prep(dev, &mut hdr, hdr_size) } != 0 || unsafe { add(dev, &mut hdr, hdr_size) } != 0 {
+            break;
+        }
+        while (hdr.flags & 1) == 0 && !stop.load(Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = unsafe { unprep(dev, &mut hdr, hdr_size) };
+        let count = (hdr.bytes_recorded as usize / 2).min(pcm.len());
+        let floats: Vec<f32> = pcm[..count].iter().map(|&s| f32::from(s) / 32768.0).collect();
+        update_meter(meter, &floats);
+        samples.extend_from_slice(&floats);
+    }
+    let _ = unsafe { stop_fn(dev) };
+    let _ = unsafe { close(dev) };
     Ok(samples)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn record_loop(stop: &AtomicBool, _meter: &AtomicU32) -> Result<Vec<f32>, CoreError> {
+    while !stop.load(Ordering::Acquire) {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    Ok(Vec::new())
 }
