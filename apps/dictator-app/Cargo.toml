@@ -1,0 +1,16 @@
+[package]
+name = "dictator-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "dictator-desktop"
+path = "src/main.rs"
+
+[dependencies]
+dictator-core = { path = "../../crates/dictator-core" }
+eframe.workspace = true
+egui.workspace = true
