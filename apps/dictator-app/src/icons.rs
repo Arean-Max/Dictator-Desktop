@@ -1,0 +1,229 @@
+use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Painter, Pos2, Rect, Sense, Stroke, Vec2};
+
+use crate::theme::MonoTheme;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconKind {
+    Home,
+    Dictation,
+    Chat,
+    Model,
+    Computer,
+    Plugins,
+    Memory,
+    Telegram,
+    System,
+    Secrets,
+    Privacy,
+    Activity,
+    Search,
+    Power,
+    Tray,
+    Theme,
+    Chevron,
+}
+
+pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) {
+    let c = rect.center();
+    let s = rect.width().min(rect.height()) * 0.5;
+    let stroke = Stroke::new((s * 0.16).clamp(1.2, 2.0), color);
+
+    match kind {
+        IconKind::Home => {
+            let pts = vec![
+                pos2(c.x - s * 0.72, c.y - s * 0.05),
+                pos2(c.x, c.y - s * 0.72),
+                pos2(c.x + s * 0.72, c.y - s * 0.05),
+                pos2(c.x + s * 0.55, c.y - s * 0.05),
+                pos2(c.x + s * 0.55, c.y + s * 0.65),
+                pos2(c.x + s * 0.18, c.y + s * 0.65),
+                pos2(c.x + s * 0.18, c.y + s * 0.18),
+                pos2(c.x - s * 0.18, c.y + s * 0.18),
+                pos2(c.x - s * 0.18, c.y + s * 0.65),
+                pos2(c.x - s * 0.55, c.y + s * 0.65),
+                pos2(c.x - s * 0.55, c.y - s * 0.05),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        IconKind::Dictation => {
+            let bars = [
+                (-0.56, 0.25),
+                (-0.28, 0.55),
+                (0.0, 0.78),
+                (0.28, 0.50),
+                (0.56, 0.28),
+            ];
+            let bar_w = (s * 0.16).max(1.5);
+            for (dx, h) in bars {
+                let x = c.x + dx * s;
+                painter.line_segment(
+                    [pos2(x, c.y - h * s), pos2(x, c.y + h * s)],
+                    Stroke::new(bar_w, color),
+                );
+            }
+        }
+        IconKind::Chat => {
+            let box_rect = Rect::from_center_size(pos2(c.x, c.y - s * 0.08), vec2(s * 1.25, s * 0.95));
+            painter.rect_stroke(box_rect, CornerRadius::same(3), stroke, egui::StrokeKind::Middle);
+            painter.line_segment(
+                [pos2(c.x - s * 0.28, c.y + s * 0.42), pos2(c.x - s * 0.48, c.y + s * 0.68)],
+                stroke,
+            );
+            for dx in [-0.28, 0.0, 0.28] {
+                painter.circle_filled(pos2(c.x + dx * s, c.y - s * 0.08), s * 0.09, color);
+            }
+        }
+        IconKind::Model => {
+            let body = Rect::from_center_size(c, vec2(s * 0.95, s * 0.95));
+            painter.rect_stroke(body, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
+            let core = Rect::from_center_size(c, vec2(s * 0.42, s * 0.42));
+            painter.rect_filled(core, CornerRadius::same(1), color);
+            for off in [-0.24, 0.24] {
+                painter.line_segment([pos2(c.x + off * s, body.top()), pos2(c.x + off * s, c.y - s * 0.75)], stroke);
+                painter.line_segment([pos2(c.x + off * s, body.bottom()), pos2(c.x + off * s, c.y + s * 0.75)], stroke);
+                painter.line_segment([pos2(body.left(), c.y + off * s), pos2(c.x - s * 0.75, c.y + off * s)], stroke);
+                painter.line_segment([pos2(body.right(), c.y + off * s), pos2(c.x + s * 0.75, c.y + off * s)], stroke);
+            }
+        }
+        IconKind::Computer => {
+            let scr = Rect::from_center_size(pos2(c.x, c.y - s * 0.14), vec2(s * 1.35, s * 0.92));
+            painter.rect_stroke(scr, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
+            painter.line_segment([pos2(c.x, scr.bottom()), pos2(c.x, c.y + s * 0.62)], stroke);
+            painter.line_segment([pos2(c.x - s * 0.38, c.y + s * 0.62), pos2(c.x + s * 0.38, c.y + s * 0.62)], stroke);
+        }
+        IconKind::Plugins => {
+            let body = Rect::from_center_size(pos2(c.x - s * 0.06, c.y + s * 0.06), vec2(s * 0.92, s * 0.92));
+            painter.rect_filled(body, CornerRadius::same(3), color);
+            painter.circle_filled(pos2(c.x - s * 0.06, body.top() - s * 0.12), s * 0.22, color);
+            painter.circle_filled(pos2(body.right() + s * 0.12, c.y + s * 0.06), s * 0.22, color);
+        }
+        IconKind::Memory => {
+            painter.circle_stroke(pos2(c.x - s * 0.22, c.y), s * 0.36, stroke);
+            painter.circle_stroke(pos2(c.x + s * 0.22, c.y), s * 0.36, stroke);
+            painter.circle_filled(pos2(c.x - s * 0.22, c.y - s * 0.08), s * 0.12, color);
+            painter.circle_filled(pos2(c.x + s * 0.22, c.y + s * 0.08), s * 0.12, color);
+        }
+        IconKind::Telegram => {
+            let nose = pos2(c.x + s * 0.72, c.y - s * 0.56);
+            let left = pos2(c.x - s * 0.72, c.y - s * 0.02);
+            let mid = pos2(c.x - s * 0.12, c.y + s * 0.24);
+            let bot = pos2(c.x + s * 0.28, c.y + s * 0.66);
+            painter.add(egui::Shape::convex_polygon(vec![left, nose, mid], color, Stroke::NONE));
+            painter.add(egui::Shape::convex_polygon(vec![mid, nose, bot], color, Stroke::NONE));
+        }
+        IconKind::System => {
+            let win = Rect::from_center_size(c, vec2(s * 1.32, s * 1.0));
+            painter.rect_stroke(win, CornerRadius::same(3), stroke, egui::StrokeKind::Middle);
+            let bar_y = win.top() + s * 0.30;
+            painter.line_segment([pos2(win.left(), bar_y), pos2(win.right(), bar_y)], stroke);
+        }
+        IconKind::Secrets => {
+            let head = pos2(c.x - s * 0.34, c.y);
+            painter.circle_stroke(head, s * 0.32, stroke);
+            painter.line_segment([pos2(head.x + s * 0.32, c.y), pos2(c.x + s * 0.68, c.y)], stroke);
+            painter.line_segment([pos2(c.x + s * 0.42, c.y), pos2(c.x + s * 0.42, c.y + s * 0.28)], stroke);
+            painter.line_segment([pos2(c.x + s * 0.66, c.y), pos2(c.x + s * 0.66, c.y + s * 0.28)], stroke);
+        }
+        IconKind::Privacy => {
+            let pts = vec![
+                pos2(c.x, c.y - s * 0.70),
+                pos2(c.x + s * 0.58, c.y - s * 0.42),
+                pos2(c.x + s * 0.48, c.y + s * 0.24),
+                pos2(c.x, c.y + s * 0.72),
+                pos2(c.x - s * 0.48, c.y + s * 0.24),
+                pos2(c.x - s * 0.58, c.y - s * 0.42),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+            painter.circle_filled(c, s * 0.14, color);
+        }
+        IconKind::Activity => {
+            let pts = vec![
+                pos2(c.x - s * 0.72, c.y),
+                pos2(c.x - s * 0.34, c.y),
+                pos2(c.x - s * 0.14, c.y - s * 0.54),
+                pos2(c.x + s * 0.14, c.y + s * 0.54),
+                pos2(c.x + s * 0.34, c.y),
+                pos2(c.x + s * 0.72, c.y),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        IconKind::Search => {
+            let ring = pos2(c.x - s * 0.14, c.y - s * 0.14);
+            painter.circle_stroke(ring, s * 0.42, stroke);
+            painter.line_segment(
+                [pos2(ring.x + s * 0.30, ring.y + s * 0.30), pos2(c.x + s * 0.62, c.y + s * 0.62)],
+                stroke,
+            );
+        }
+        IconKind::Power => {
+            let n = 16usize;
+            let r = s * 0.54;
+            let mut pts = Vec::with_capacity(n);
+            for i in 0..=n {
+                let a = -0.95 + (i as f32 / n as f32) * (std::f32::consts::TAU - 1.24);
+                let ang = a - std::f32::consts::FRAC_PI_2;
+                pts.push(pos2(c.x + ang.cos() * r, c.y + ang.sin() * r));
+            }
+            painter.add(egui::Shape::line(pts, stroke));
+            painter.line_segment([pos2(c.x, c.y - s * 0.72), pos2(c.x, c.y - s * 0.08)], stroke);
+        }
+        IconKind::Tray => {
+            let win = Rect::from_center_size(c, vec2(s * 1.30, s * 0.96));
+            painter.rect_stroke(win, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
+            let bar = Rect::from_center_size(pos2(c.x, win.bottom() - s * 0.22), vec2(s * 0.75, s * 0.14));
+            painter.rect_filled(bar, CornerRadius::same(1), color);
+        }
+        IconKind::Theme => {
+            painter.circle_stroke(c, s * 0.54, stroke);
+            let pts = vec![
+                pos2(c.x, c.y - s * 0.50),
+                pos2(c.x + s * 0.38, c.y - s * 0.32),
+                pos2(c.x + s * 0.50, c.y),
+                pos2(c.x + s * 0.38, c.y + s * 0.32),
+                pos2(c.x, c.y + s * 0.50),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        IconKind::Chevron => {
+            let pts = vec![
+                pos2(c.x - s * 0.24, c.y - s * 0.44),
+                pos2(c.x + s * 0.24, c.y),
+                pos2(c.x - s * 0.24, c.y + s * 0.44),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+    }
+}
+
+pub fn paint_neural_orb(ui: &mut egui::Ui, theme: MonoTheme, time: f32, active: bool) {
+    let size = Vec2::splat(78.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let center = rect.center();
+    let max_r = 31.0;
+    let count = 110usize;
+    let pointer = ui.ctx().pointer_hover_pos();
+
+    for i in 0..count {
+        let fi = i as f32;
+        let frac = (fi + 0.5) / count as f32;
+        let radial = frac.powf(0.62) * max_r;
+        let angle = fi * 2.399_963 + time * if active { 0.45 } else { 0.08 };
+        let wobble = (fi * 1.7 + time * 1.9).sin() * if active { 1.4 } else { 0.4 };
+        let mut p = Pos2::new(
+            center.x + angle.cos() * (radial + wobble),
+            center.y + angle.sin() * (radial - wobble * 0.6),
+        );
+        if let Some(mouse) = pointer {
+            let delta = p - mouse;
+            let dist = delta.length();
+            if dist < 26.0 && dist > 0.5 {
+                p += delta / dist * ((26.0 - dist) * 0.35);
+            }
+        }
+        let edge_fade = (1.0 - radial / (max_r * 1.12)).clamp(0.18, 1.0);
+        let dot_r = if i % 7 == 0 { 2.05 } else if i % 3 == 0 { 1.45 } else { 0.95 };
+        let alpha = (edge_fade * if active { 0.95 } else { 0.55 }).clamp(0.15, 1.0);
+        ui.painter().circle_filled(p, dot_r, theme.text.linear_multiply(alpha));
+    }
+    let _ = resp;
+}
