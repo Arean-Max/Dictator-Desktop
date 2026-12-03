@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/dictator-core",
     "crates/dictator-vault",
+    "crates/dictator-guard",
 ]
 
 [workspace.package]
