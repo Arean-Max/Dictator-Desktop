@@ -48,7 +48,7 @@ pub fn divider(ui: &mut Ui, theme: MonoTheme) {
 }
 
 pub fn pill_button(ui: &mut Ui, theme: MonoTheme, label: &str, destructive: bool, enabled: bool) -> Response {
-    let fg = if destructive { Color32::from_rgb(245, 92, 107) } else { theme.text };
+    let fg = if destructive { theme.danger } else { theme.text };
     let fill = if enabled { theme.tile_bg } else { theme.tile_bg.linear_multiply(0.45) };
     let btn = egui::Button::new(egui::RichText::new(label).size(12.5).color(if enabled { fg } else { theme.muted }))
         .fill(fill)

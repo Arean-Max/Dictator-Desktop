@@ -15,6 +15,9 @@ pub struct MonoTheme {
     pub active_row: Color32,
     pub switch_on: Color32,
     pub switch_off: Color32,
+    pub ok: Color32,
+    pub warn: Color32,
+    pub danger: Color32,
 }
 
 impl MonoTheme {
@@ -34,6 +37,9 @@ impl MonoTheme {
             active_row: ink.linear_multiply(0.11),
             switch_on: rgb(p.switch_on),
             switch_off: rgb(p.switch_off),
+            ok: if dark { accent_mint() } else { Color32::from_rgb(13, 112, 82) },
+            warn: if dark { accent_amber() } else { Color32::from_rgb(138, 76, 0) },
+            danger: if dark { accent_rose() } else { Color32::from_rgb(184, 24, 42) },
         }
     }
 
@@ -68,3 +74,37 @@ pub fn accent_violet() -> Color32 { rgb(AccentColors::VIOLET) }
 pub fn accent_mint() -> Color32 { rgb(AccentColors::MINT) }
 pub fn accent_amber() -> Color32 { rgb(AccentColors::AMBER) }
 pub fn accent_rose() -> Color32 { rgb(AccentColors::ROSE) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn channel_lin(c: u8) -> f32 {
+        let v = c as f32 / 255.0;
+        if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    }
+
+    fn rel_luminance(c: Color32) -> f32 {
+        0.2126 * channel_lin(c.r()) + 0.7152 * channel_lin(c.g()) + 0.0722 * channel_lin(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let l1 = rel_luminance(a);
+        let l2 = rel_luminance(b);
+        (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+    }
+
+    #[test]
+    fn themes_meet_wcag_aa_on_cards_and_bg() {
+        for dark in [true, false] {
+            let t = MonoTheme::from_dark(dark);
+            for surface in [t.bg, t.card, t.sidebar_bg] {
+                assert!(contrast(t.text, surface) >= 4.5);
+                assert!(contrast(t.muted, surface) >= 4.5);
+                assert!(contrast(t.ok, surface) >= 4.5);
+                assert!(contrast(t.warn, surface) >= 4.5);
+                assert!(contrast(t.danger, surface) >= 4.5);
+            }
+        }
+    }
+}

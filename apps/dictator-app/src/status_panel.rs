@@ -7,7 +7,7 @@ use eframe::egui::{
 use crate::dot_scope_view::paint_dot_scope;
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_mint, accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::divider;
 
 pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppState) {
@@ -92,18 +92,18 @@ fn draw_tile_grid(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let ram_val = format!("{} / {} MB", state.host_stats.available_mb, state.host_stats.total_mb);
 
     ui.columns(2, |cols| {
-        if status_tile(&mut cols[0], theme, "Model", &model_val, accent_mint()) {
+        if status_tile(&mut cols[0], theme, "Model", &model_val, theme.ok) {
             state.section = Section::Model;
             state.status_panel_open = false;
         }
-        let dict_tint = if state.capture.is_some() { accent_rose() } else { theme.muted };
+        let dict_tint = if state.capture.is_some() { theme.danger } else { theme.muted };
         if status_tile(&mut cols[1], theme, "Dictation", dict_val, dict_tint) {
             state.toggle_dictation();
         }
     });
     ui.add_space(6.0);
     ui.columns(2, |cols| {
-        let bot_tint = if state.bot_running { accent_mint() } else { theme.muted };
+        let bot_tint = if state.bot_running { theme.ok } else { theme.muted };
         if status_tile(&mut cols[0], theme, "Telegram Bot", &bot_val, bot_tint) {
             state.section = Section::Telegram;
             state.status_panel_open = false;
@@ -177,7 +177,7 @@ fn panel_row(ui: &mut Ui, theme: MonoTheme, title: &str, destructive: bool) -> b
     if resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(7), theme.hover);
     }
-    let color = if destructive { Color32::from_rgb(245, 92, 107) } else { theme.text };
+    let color = if destructive { theme.danger } else { theme.text };
     ui.painter().text(
         egui::pos2(rect.left() + 10.0, rect.center().y),
         Align2::LEFT_CENTER,

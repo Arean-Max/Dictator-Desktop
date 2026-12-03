@@ -2,7 +2,7 @@ use eframe::egui::{RichText, Ui};
 
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_mint, accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{caption, card_frame, divider, mono_switch, page_header, pill_button, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -34,7 +34,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 divider(ui, theme);
             }
             setting_row(ui, theme, None, label, Some(detail), |ui| {
-                ui.label(RichText::new(val).size(12.0).strong().color(accent_mint()));
+                ui.label(RichText::new(val).size(12.0).strong().color(theme.ok));
             });
         }
     });
@@ -58,7 +58,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 RichText::new("LOCKDOWN ACTIVE: Automatic approvals and remembered permissions are suspended.")
                     .size(12.0)
                     .strong()
-                    .color(accent_rose()),
+                    .color(theme.danger),
             );
             divider(ui, theme);
         }

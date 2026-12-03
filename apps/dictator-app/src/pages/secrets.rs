@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 use crate::pages::vault_unlock_card;
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_mint, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{caption, card_frame, divider, note, page_header, pill_button, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -25,7 +25,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     caption(ui, theme, "Vault Status");
     card_frame(theme).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Vault unlocked in memory").size(13.0).strong().color(accent_mint()));
+            ui.label(RichText::new("Vault unlocked in memory").size(13.0).strong().color(theme.ok));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if pill_button(ui, theme, "Lock Vault", true, true).clicked() {
                     state.lock_vault();

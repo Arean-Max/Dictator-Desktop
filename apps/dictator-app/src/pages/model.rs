@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 use crate::pages::vault_unlock_card;
 use crate::section::Section;
 use crate::state::AppState;
-use crate::theme::{accent_amber, accent_mint, accent_rose, MonoTheme};
+use crate::theme::MonoTheme;
 use crate::widgets::{caption, card_frame, divider, note, page_header, pill_button, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -44,11 +44,11 @@ fn draw_provider_switcher(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         let pid = state.config.provider.clone();
         let probe = state.provider_probes.get(&pid).cloned();
         let (status_text, status_color) = match probe.as_ref().map(|p| &p.0) {
-            Some(HealthStatus::Ok) => ("Online", accent_mint()),
-            Some(HealthStatus::NoModelsLoaded) => ("Running, no models loaded", accent_amber()),
+            Some(HealthStatus::Ok) => ("Online", theme.ok),
+            Some(HealthStatus::NoModelsLoaded) => ("Running, no models loaded", theme.warn),
             Some(HealthStatus::Rejected(code)) => {
                 let _ = code;
-                ("Authentication rejected", accent_rose())
+                ("Authentication rejected", theme.danger)
             }
             _ => ("Not running locally or unchecked", theme.muted),
         };
