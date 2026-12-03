@@ -3,9 +3,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use dictator_core::PhoneCallProviderId;
 use dictator_models::{
     curated_presets, estimate_ram_mb, get_phone_call_state_with_base, online_mcp_apps,
-    scan_local_models, start_phone_call_with_base, stop_phone_call_with_base,
-    validate_phone_key_with_base, validate_repo_id, BlandProvider, ModelProvider, PhoneCallRequest,
-    PhoneCallsLedger, SpekoProvider,
+    probe_provider_models, scan_local_models, start_phone_call_with_base,
+    stop_phone_call_with_base, validate_phone_key_with_base, validate_repo_id, BlandProvider,
+    HealthStatus, ModelProvider, PhoneCallRequest, PhoneCallsLedger, SpekoProvider,
 };
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -147,4 +147,65 @@ async fn speko_and_bland_phone_providers_and_online_apps() {
     assert_eq!(sp_state.summary.as_deref(), Some("Done"));
     stop_phone_call_with_base(PhoneCallProviderId::Speko, &base, "good-speko", &sp_id).await.unwrap();
     stop_phone_call_with_base(PhoneCallProviderId::Bland, &base, "bland-key", &bl_id).await.unwrap();
+}
+
+#[tokio::test]
+async fn aimlapi_chat_filter_one_token_probe_and_mcp_app() {
+    let aiml = ModelProvider::by_id("aimlapi").expect("aimlapi provider registered");
+    assert!(!aiml.is_local);
+    assert!(aiml.public_model_list);
+    assert_eq!(aiml.chat_model_type, Some("openai/chat-completions"));
+    assert!(online_mcp_apps().iter().any(|a| a.id == "aimlapi" && a.command_hint == "https://mcp.aimlapi.com/mcp"));
+
+    let raw = json!({
+        "data": [
+            { "id": "anthropic/claude-sonnet-5.5", "type": "openai/chat-completions", "context_length": 200000 },
+            { "id": "flux/dev", "type": "image" },
+            { "id": "text-embedding-3-large", "type": "embedding" }
+        ]
+    });
+    let filtered = aiml.filter_chat_models(&raw);
+    assert_eq!(filtered, vec!["anthropic/claude-sonnet-5.5"]);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { break };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let (code, body) = if first.starts_with("GET /models") {
+                    (
+                        "200 OK",
+                        r#"{"data":[{"id":"anthropic/claude-sonnet-5.5","type":"openai/chat-completions","context_length":128000},{"id":"whisper-1","type":"audio"}]}"#,
+                    )
+                } else if first.starts_with("POST /chat/completions") {
+                    if req.to_ascii_lowercase().contains("authorization: bearer aiml-valid") {
+                        ("200 OK", r#"{"id":"chatcmpl-1","choices":[{"message":{"content":"ok"}}]}"#)
+                    } else {
+                        ("401 Unauthorized", r#"{"error":{"message":"invalid key"}}"#)
+                    }
+                } else {
+                    ("404 Not Found", r#"{}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    let base = format!("http://{addr}");
+
+    let bad = probe_provider_models(&aiml, &base, "aiml-bad").await.unwrap();
+    assert_eq!(bad.status, HealthStatus::Rejected(401));
+
+    let good = probe_provider_models(&aiml, &base, "aiml-valid").await.unwrap();
+    assert_eq!(good.status, HealthStatus::Ok);
+    assert_eq!(good.models, vec!["anthropic/claude-sonnet-5.5"]);
+    assert_eq!(good.detected_context_window, Some(128000));
 }

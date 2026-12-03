@@ -252,19 +252,49 @@ impl TelegramBotClient {
     }
 }
 
-fn parse_update(update_id: i64, item: &serde_json::Value) -> Option<BotUpdate> {
+fn is_service_message(msg: &serde_json::Value) -> bool {
+    const SERVICE_KEYS: &[&str] = &[
+        "forum_topic_created",
+        "forum_topic_edited",
+        "forum_topic_closed",
+        "forum_topic_reopened",
+        "general_forum_topic_hidden",
+        "general_forum_topic_unhidden",
+        "pinned_message",
+        "new_chat_title",
+        "new_chat_photo",
+        "delete_chat_photo",
+        "group_chat_created",
+        "supergroup_chat_created",
+        "message_auto_delete_timer_changed",
+        "chat_background_set",
+        "giveaway_created",
+        "giveaway_completed",
+        "gift",
+    ];
+    let has_content = msg.get("text").is_some()
+        || msg.get("caption").is_some()
+        || msg.get("voice").is_some()
+        || msg.get("audio").is_some();
+    !has_content && SERVICE_KEYS.iter().any(|k| msg.get(*k).is_some())
+}
+
+pub fn parse_update(update_id: i64, item: &serde_json::Value) -> Option<BotUpdate> {
     if let Some(cq) = item.get("callback_query") {
-        let msg = cq.get("message")?;
+        let msg = cq.get("message");
         return Some(BotUpdate::Callback(BotCallback {
             id: cq["id"].as_str()?.to_string(),
             sender_id: cq["from"]["id"].as_i64()?,
-            chat_id: msg["chat"]["id"].as_i64()?,
-            message_id: msg["message_id"].as_i64()?,
+            chat_id: msg.and_then(|m| m["chat"]["id"].as_i64()).unwrap_or(0),
+            message_id: msg.and_then(|m| m["message_id"].as_i64()).unwrap_or(0),
             data: cq["data"].as_str().unwrap_or("").to_string(),
         }));
     }
     let is_edit = item.get("edited_message").is_some();
     let msg = item.get("message").or_else(|| item.get("edited_message"))?;
+    if is_service_message(msg) {
+        return None;
+    }
     let from = msg.get("from")?;
     Some(BotUpdate::Message(BotMessageMeta {
         update_id,

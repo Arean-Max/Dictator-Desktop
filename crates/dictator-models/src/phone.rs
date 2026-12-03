@@ -26,6 +26,14 @@ pub fn online_mcp_apps() -> &'static [OnlineMcpApp] {
             summary_en: "Narration in natural voices and many languages, transcription, phone calls from your own number and an AI receptionist.",
         },
         OnlineMcpApp {
+            id: "aimlapi",
+            name: "AI/ML API",
+            url: "https://mcp.aimlapi.com/mcp",
+            command_hint: "https://mcp.aimlapi.com/mcp",
+            summary_ru: "Веб-поиск, обход сайтов, разбор документов, SEO и модели чата, фото, видео и речи (инструменты оплачиваются с вашего аккаунта AI/ML API).",
+            summary_en: "Web search, crawling, document parsing, social and SEO data, plus chat, image, video, and speech models (billed to your AI/ML API account).",
+        },
+        OnlineMcpApp {
             id: "notion",
             name: "Notion",
             url: "",
