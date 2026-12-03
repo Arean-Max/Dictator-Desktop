@@ -1,0 +1,127 @@
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use dictator_core::CoreError;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryKind {
+    Profile,
+    Preference,
+    Person,
+    Project,
+    Routine,
+    Fact,
+}
+
+impl MemoryKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Profile => "profile",
+            Self::Preference => "preference",
+            Self::Person => "person",
+            Self::Project => "project",
+            Self::Routine => "routine",
+            Self::Fact => "fact",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "profile" => Self::Profile,
+            "preference" => Self::Preference,
+            "person" => Self::Person,
+            "project" => Self::Project,
+            "routine" => Self::Routine,
+            _ => Self::Fact,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryRecord {
+    pub id: i64,
+    pub kind: MemoryKind,
+    pub content: String,
+    pub source: String,
+    pub updated_at: i64,
+}
+
+pub struct MemoryStore {
+    conn: Connection,
+}
+
+impl MemoryStore {
+    pub fn open(path: &Path) -> Result<Self, CoreError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path).map_err(|e| CoreError::Io(e.to_string()))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS memories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                content TEXT NOT NULL,
+                source TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );",
+        )
+        .map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(Self { conn })
+    }
+
+    pub fn add_memory(&self, kind: MemoryKind, content: &str, source: &str) -> Result<i64, CoreError> {
+        let now = epoch_secs();
+        self.conn
+            .execute(
+                "INSERT INTO memories (kind, content, source, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![kind.as_str(), content, source, now],
+            )
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn list_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>, CoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, kind, content, source, updated_at FROM memories ORDER BY id DESC LIMIT ?1")
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                Ok(MemoryRecord {
+                    id: r.get(0)?,
+                    kind: MemoryKind::from_str(&r.get::<_, String>(1)?),
+                    content: r.get(2)?,
+                    source: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            })
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| CoreError::Io(e.to_string()))
+    }
+
+    pub fn forget_memory(&self, id: i64) -> Result<(), CoreError> {
+        self.conn
+            .execute("DELETE FROM memories WHERE id = ?1", params![id])
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn clear_memories(&self) -> Result<(), CoreError> {
+        self.conn.execute("DELETE FROM memories", []).map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(())
+    }
+}
+
+fn epoch_secs() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
