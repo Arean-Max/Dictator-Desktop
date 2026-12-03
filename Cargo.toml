@@ -7,6 +7,7 @@ members = [
     "crates/dictator-models",
     "crates/dictator-proxy",
     "crates/dictator-telegram",
+    "crates/dictator-dictation",
 ]
 
 [workspace.package]
@@ -31,6 +32,7 @@ argon2 = "0.6"
 hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
+libloading = "0.9"
 
 [profile.release]
 codegen-units = 1
