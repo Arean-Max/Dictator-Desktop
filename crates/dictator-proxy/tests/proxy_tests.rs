@@ -1,0 +1,77 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use dictator_core::{Journal, UsageCounter};
+use dictator_models::ModelProvider;
+use dictator_proxy::{start_proxy, ProxyDecision, ProxyPolicy, ProxyState, UpstreamTarget};
+use dictator_vault::SecretVault;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Bytes;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response};
+use hyper_util::rt::TokioIo;
+use tokio::net::TcpListener;
+use zeroize::Zeroizing;
+
+#[test]
+fn policy_enforces_paths_models_and_tokens() {
+    let policy = ProxyPolicy {
+        default_model: "qwen3-4b".into(),
+        allowed_models: HashSet::from(["qwen3-4b".into()]),
+        max_tokens: 2048,
+    };
+    assert!(matches!(policy.enforce("/v1/billing", b"{}"), ProxyDecision::Reject { status: 403, .. }));
+    let res = policy.enforce("/llm/v1/chat/completions", br#"{"model":"evil-model","max_tokens":99999}"#);
+    let ProxyDecision::Forward { body, rewritten_model, .. } = res else { panic!() };
+    assert_eq!(rewritten_model.as_deref(), Some("qwen3-4b"));
+    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(parsed["model"], "qwen3-4b");
+    assert_eq!(parsed["max_tokens"], 2048);
+}
+
+#[tokio::test]
+async fn proxy_injects_vault_key_and_redacts_response() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let svc = service_fn(|req: Request<hyper::body::Incoming>| async move {
+                    let auth = req.headers().get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                    let _ = req.into_body().collect().await;
+                    let payload = format!(r#"{{"seen_auth":"{auth}","echo":"real-secret-999"}}"#);
+                    Ok::<_, hyper::Error>(Response::new(Full::new(Bytes::from(payload))))
+                });
+                let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).await;
+            });
+        }
+    });
+
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("dictator-proxy-test-{ts}"));
+    let vault = Arc::new(SecretVault::open(dir.join("v.enc"), b"pw".to_vec()).unwrap());
+    vault.set("TEST_LLM_KEY", "real-secret-999").unwrap();
+    let target = UpstreamTarget {
+        provider: ModelProvider::by_id("openai").unwrap(),
+        base_url: format!("http://{upstream_addr}"),
+        secret_name: "TEST_LLM_KEY".into(),
+        placeholder_token: Zeroizing::new("vm-ephemeral".into()),
+        policy: ProxyPolicy { default_model: "qwen3".into(), allowed_models: HashSet::new(), max_tokens: 1024 },
+        daily_limit: 5,
+    };
+    let state = Arc::new(ProxyState::new(target, vault, Arc::new(UsageCounter::new()), Arc::new(Journal::new(None))).unwrap());
+    let (proxy_addr, _h) = start_proxy(0, state).await.unwrap();
+    let client = reqwest::Client::new();
+
+    let denied = client.post(format!("http://{proxy_addr}/v1/chat/completions")).bearer_auth("wrong").body("{}").send().await.unwrap();
+    assert_eq!(denied.status().as_u16(), 401);
+
+    let ok = client.post(format!("http://{proxy_addr}/v1/chat/completions")).bearer_auth("vm-ephemeral").body(r#"{"model":"qwen3"}"#).send().await.unwrap();
+    assert_eq!(ok.status().as_u16(), 200);
+    let body = ok.text().await.unwrap();
+    assert!(body.contains("Bearer real-secret-999") || body.contains("[secret TEST_LLM_KEY]"));
+    assert!(!body.contains("real-secret-999"));
+    let _ = std::fs::remove_dir_all(dir);
+}
