@@ -36,7 +36,6 @@ struct OpenAiModelMeta {
 
 #[derive(Deserialize)]
 struct OpenAiModelItem {
-    id: String,
     context_length: Option<u32>,
     max_model_len: Option<u32>,
     max_context_length: Option<u32>,
@@ -83,7 +82,9 @@ pub async fn probe_provider_models(provider: &ModelProvider, base_url: &str, api
             detected_context_window: None,
         });
     }
-    let body: OpenAiModelsResponse = resp.json().await.unwrap_or(OpenAiModelsResponse { data: Vec::new() });
+    let raw_json: serde_json::Value = resp.json().await.unwrap_or_else(|_| serde_json::json!({}));
+    let models = provider.filter_chat_models(&raw_json);
+    let body: OpenAiModelsResponse = serde_json::from_value(raw_json).unwrap_or(OpenAiModelsResponse { data: Vec::new() });
     let advertised = body
         .data
         .iter()
@@ -100,7 +101,33 @@ pub async fn probe_provider_models(provider: &ModelProvider, base_url: &str, api
             .min()
         })
         .next();
-    let models: Vec<String> = body.data.into_iter().map(|m| m.id).collect();
+    if provider.public_model_list && !provider.is_local && api_key != "local" && !api_key.is_empty() {
+        let probe_model = provider
+            .pick_best_model(&models)
+            .unwrap_or_else(|| provider.default_model.clone());
+        if !probe_model.is_empty() {
+            let mut chat_req = client
+                .post(format!("{trimmed_base}/chat/completions"))
+                .json(&serde_json::json!({
+                    "model": probe_model,
+                    "messages": [{ "role": "user", "content": "hi" }],
+                    "max_tokens": 1
+                }));
+            for (k, v) in provider.auth_headers(api_key) {
+                chat_req = chat_req.header(k, v);
+            }
+            if let Ok(c_resp) = chat_req.send().await {
+                let cs = c_resp.status().as_u16();
+                if cs == 401 || cs == 403 {
+                    return Ok(ModelProbeResult {
+                        status: HealthStatus::Rejected(cs),
+                        models: Vec::new(),
+                        detected_context_window: None,
+                    });
+                }
+            }
+        }
+    }
     let active_ctx = probe_props_context(&client, trimmed_base, provider, api_key).await;
     let detected_context_window = match (advertised, active_ctx) {
         (Some(a), Some(b)) => Some(a.min(b)),

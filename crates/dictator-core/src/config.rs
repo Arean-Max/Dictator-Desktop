@@ -187,6 +187,8 @@ pub struct HarnessConfig {
     pub dictation_device: String,
     pub dictation_restore_clipboard: bool,
     pub dictation_copy_only: bool,
+    pub dictation_history_limit: u8,
+    pub whisper_languages: Vec<String>,
     pub custom_instructions: String,
     pub whisper_model: String,
     pub backend: AgentBackend,
@@ -242,6 +244,8 @@ impl Default for HarnessConfig {
             dictation_device: String::new(),
             dictation_restore_clipboard: true,
             dictation_copy_only: false,
+            dictation_history_limit: 1,
+            whisper_languages: Vec::new(),
             custom_instructions: String::new(),
             whisper_model: "tiny".into(),
             backend: AgentBackend::Local,
@@ -337,6 +341,20 @@ impl HarnessConfig {
             "provider" => self.provider = value.trim().to_string(),
             "model" => self.model = value.trim().to_string(),
             "fastModel" | "fast_model" => self.fast_model = value.trim().to_string(),
+            "dictationHistoryLimit" | "dictation_history_limit" => {
+                let n: u8 = value.trim().parse().map_err(|_| CoreError::Config("invalid dictationHistoryLimit".into()))?;
+                if !matches!(n, 0 | 1 | 5 | 10) {
+                    return Err(CoreError::Config("dictationHistoryLimit must be 0, 1, 5, or 10".into()));
+                }
+                self.dictation_history_limit = n;
+            }
+            "whisperLanguages" | "whisper_languages" => {
+                self.whisper_languages = value
+                    .split(',')
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+            }
             "customBaseUrl" | "custom_base_url" => self.custom_base_url = value.trim().to_string(),
             "reasoningEffort" | "reasoning_effort" => {
                 self.reasoning_effort = match value.trim().to_ascii_lowercase().as_str() {

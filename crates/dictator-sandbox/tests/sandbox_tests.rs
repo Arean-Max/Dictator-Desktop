@@ -29,6 +29,13 @@ fn sqlite_memory_activity_and_host_guards() {
     assert!(store.list_tasks(false, 10).unwrap().is_empty());
     assert!(store.list_tasks(true, 10).unwrap()[0].done);
 
+    store.add_memory(MemoryKind::Fact, "Uses Rust workspace daily", "chat").unwrap();
+    store.add_memory(MemoryKind::Fact, "Do not trust empty strings", "chat").unwrap();
+    assert!(store.search_memories("   ", 10).unwrap().is_empty());
+    let rust_hits = store.search_memories("rust", 10).unwrap();
+    assert_eq!(rust_hits.len(), 1);
+    assert!(rust_hits[0].content.contains("Rust"));
+
     assert!(open_https_url("http://example.com").is_err());
     assert!(open_https_url("https://169.254.169.254/").is_err());
     assert!(list_workspace_dir(&dir, "../etc").is_err());
