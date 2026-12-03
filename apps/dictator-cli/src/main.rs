@@ -1,0 +1,131 @@
+use std::io::{BufRead, Write};
+
+use dictator_core::{AppPaths, HarnessConfig};
+use dictator_ipc::{handle_mcp_request, send_ipc, IpcRequest};
+use dictator_models::{curated_presets, scan_local_models, HfClient};
+use dictator_sandbox::{detect_backend, host_memory_stats};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = match run(args).await {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("error: {err}");
+            1
+        }
+    };
+    std::process::exit(code);
+}
+
+async fn run(args: Vec<String>) -> Result<(), String> {
+    let paths = AppPaths::resolve().map_err(|e| e.to_string())?;
+    let cfg = HarnessConfig::load(&paths.config_file()).unwrap_or_default();
+    match args.first().map(String::as_str) {
+        Some("doctor") => print_doctor(&paths, &cfg),
+        Some("status") => print_status(&paths).await,
+        Some("models") => print_models(&paths, &cfg),
+        Some("hf") => run_hf(&args[1..], &paths).await,
+        Some("mcp") => run_mcp(&paths, &cfg),
+        _ => {
+            println!("usage: dictator <doctor|status|models|hf search|hf pull|mcp>");
+            Ok(())
+        }
+    }
+}
+
+fn print_doctor(paths: &AppPaths, cfg: &HarnessConfig) -> Result<(), String> {
+    let ram = host_memory_stats();
+    let report = serde_json::json!({
+        "provider": cfg.provider,
+        "model": cfg.model,
+        "sandbox": format!("{:?}", detect_backend()),
+        "internet_access": cfg.internet_access,
+        "lockdown": cfg.lockdown,
+        "telemetry": false,
+        "host_ram_mb": ram.total_mb,
+        "avail_ram_mb": ram.available_mb,
+        "models_dir": paths.models_dir,
+    });
+    println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    Ok(())
+}
+
+async fn print_status(paths: &AppPaths) -> Result<(), String> {
+    match send_ipc(&paths.ipc_endpoint(), &IpcRequest::Status).await {
+        Ok(resp) => {
+            println!("{}", serde_json::to_string_pretty(&resp).unwrap());
+            Ok(())
+        }
+        Err(_) => {
+            println!("daemon not running");
+            Ok(())
+        }
+    }
+}
+
+fn print_models(paths: &AppPaths, cfg: &HarnessConfig) -> Result<(), String> {
+    println!("active: {} / {}", cfg.provider, if cfg.model.is_empty() { "(none)" } else { &cfg.model });
+    for preset in curated_presets() {
+        println!("preset  {:<12} {:<36} (~{} MB RAM)", preset.id, preset.repo_id, preset.min_ram_mb);
+    }
+    for local in scan_local_models(&paths.models_dir).unwrap_or_default() {
+        println!("local   {:<24} {} MB", local.id, local.estimated_ram_mb);
+    }
+    Ok(())
+}
+
+async fn run_hf(args: &[String], paths: &AppPaths) -> Result<(), String> {
+    let client = HfClient::new().map_err(|e| e.to_string())?;
+    match args.first().map(String::as_str) {
+        Some("search") => {
+            let query = args.get(1).map(String::as_str).unwrap_or("qwen3");
+            for repo in client.search_gguf(query, 8, None).await.map_err(|e| e.to_string())? {
+                println!("{:<45} downloads={}", repo.id, repo.downloads);
+            }
+            Ok(())
+        }
+        Some("pull") => {
+            let repo = args.get(1).ok_or("missing repo id")?;
+            let file = args.get(2).ok_or("missing filename")?;
+            paths.ensure_dirs().map_err(|e| e.to_string())?;
+            let out = client
+                .download_file(repo, file, &paths.models_dir, None, None, |done, total| {
+                    if let Some(t) = total {
+                        eprint!("\r{done}/{t} bytes");
+                    }
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+            eprintln!();
+            println!("saved {}", out.display());
+            Ok(())
+        }
+        _ => Err("usage: dictator hf <search <query> | pull <repo> <filename>>".into()),
+    }
+}
+
+fn run_mcp(paths: &AppPaths, cfg: &HarnessConfig) -> Result<(), String> {
+    let summary = serde_json::json!({
+        "provider": cfg.provider,
+        "model": cfg.model,
+        "sandbox": format!("{:?}", detect_backend()),
+        "models_dir": paths.models_dir,
+        "telemetry": false,
+    });
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Ok(req) = serde_json::from_str::<serde_json::Value>(&line)
+            && let Some(resp) = handle_mcp_request(&req, &summary)
+        {
+            let _ = writeln!(stdout, "{resp}");
+            let _ = stdout.flush();
+        }
+    }
+    Ok(())
+}
