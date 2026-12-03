@@ -1,5 +1,7 @@
 pub mod backend;
 pub mod memory;
+pub mod scripts;
 
 pub use backend::{detect_backend, run_sandboxed, truncate_chars, SandboxBackend, SandboxOutput, SandboxSpec};
 pub use memory::{ActivityEntry, MemoryKind, MemoryRecord, MemoryStore};
+pub use scripts::{host_memory_stats, list_workspace_dir, open_https_url, HostStats};
