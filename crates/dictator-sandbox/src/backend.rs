@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 
+use dictator_core::CoreError;
 use serde::{Deserialize, Serialize};
+use tokio::process::Command as AsyncCommand;
 
 pub const MAX_OUTPUT_CHARS: usize = 60_000;
 
@@ -56,4 +59,61 @@ pub fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 fn has_bin(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+pub async fn run_sandboxed(backend: SandboxBackend, spec: &SandboxSpec) -> Result<SandboxOutput, CoreError> {
+    let mut cmd = build_async_command(backend, spec);
+    cmd.kill_on_drop(true);
+    let wait = tokio::time::timeout(Duration::from_secs(spec.timeout_secs.max(1)), cmd.output()).await;
+    match wait {
+        Ok(Ok(out)) => Ok(SandboxOutput {
+            exit_code: out.status.code().unwrap_or(-1),
+            stdout: truncate_chars(&String::from_utf8_lossy(&out.stdout), MAX_OUTPUT_CHARS),
+            stderr: truncate_chars(&String::from_utf8_lossy(&out.stderr), MAX_OUTPUT_CHARS),
+            timed_out: false,
+        }),
+        Ok(Err(e)) => Err(CoreError::Io(e.to_string())),
+        Err(_) => Ok(SandboxOutput { exit_code: -1, stdout: String::new(), stderr: "sandbox timeout".into(), timed_out: true }),
+    }
+}
+
+fn build_async_command(backend: SandboxBackend, spec: &SandboxSpec) -> AsyncCommand {
+    let ws = spec.workspace.to_string_lossy().into_owned();
+    let mut cmd = match backend {
+        SandboxBackend::Bubblewrap => {
+            let mut c = AsyncCommand::new("bwrap");
+            c.args(["--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib", "--bind", &ws, "/work", "--chdir", "/work", "--die-with-parent"]);
+            if !spec.internet_access {
+                c.arg("--unshare-net");
+            }
+            c.arg("--").arg(&spec.program).args(&spec.args);
+            c
+        }
+        SandboxBackend::Podman | SandboxBackend::Docker => {
+            let bin = if backend == SandboxBackend::Podman { "podman" } else { "docker" };
+            let mut c = AsyncCommand::new(bin);
+            c.args(["run", "--rm", "--pids-limit", "64", "--memory", &format!("{}m", spec.memory_mb), "-v", &format!("{ws}:/work:rw"), "-w", "/work"]);
+            if !spec.internet_access {
+                c.args(["--network", "none"]);
+            }
+            for (k, v) in &spec.env {
+                c.args(["-e", &format!("{k}={v}")]);
+            }
+            c.args(["debian:bookworm-slim", &spec.program]).args(&spec.args);
+            c
+        }
+        SandboxBackend::Process => {
+            let mut c = AsyncCommand::new(&spec.program);
+            c.args(&spec.args).current_dir(&spec.workspace);
+            c
+        }
+    };
+    cmd.env_clear();
+    if let Ok(path) = std::env::var("PATH") {
+        cmd.env("PATH", path);
+    }
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+    cmd
 }
