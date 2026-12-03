@@ -195,6 +195,13 @@ impl AppState {
         let memory_store = MemoryStore::open(&paths.db_file()).ok();
         let telegram: TelegramState = load_json(&paths.data_dir.join("telegram.json"));
         let mcp_servers: Vec<CustomMcpServer> = load_json(&paths.data_dir.join("mcp.json"));
+        let plugin_flags: BTreeMap<String, bool> = load_json(&paths.data_dir.join("plugins.json"));
+        let mut plugins = default_plugins();
+        for p in &mut plugins {
+            if let Some(&flag) = plugin_flags.get(p.id) {
+                p.enabled = flag;
+            }
+        }
         let local_models = scan_local_models(&paths.models_dir).unwrap_or_default();
         let memories = memory_store.as_ref().and_then(|s| s.list_memories(100).ok()).unwrap_or_default();
         let activities = memory_store.as_ref().and_then(|s| s.recent_activity(120).ok()).unwrap_or_default();
@@ -262,7 +269,7 @@ impl AppState {
             block_chat_input: String::new(),
             full_access_confirm: false,
             plugins_tab: 0,
-            plugins: default_plugins(),
+            plugins,
             mcp_servers,
             mcp_name_input: String::new(),
             mcp_url_input: String::new(),
@@ -301,6 +308,15 @@ impl AppState {
 
     pub fn save_mcp_servers(&self) {
         save_json(&self.paths.data_dir.join("mcp.json"), &self.mcp_servers);
+    }
+
+    pub fn save_plugin_flags(&self) {
+        let flags: BTreeMap<&'static str, bool> = self
+            .plugins
+            .iter()
+            .map(|p| (p.id, p.enabled))
+            .collect();
+        save_json(&self.paths.data_dir.join("plugins.json"), &flags);
     }
 
     pub fn unlock_vault(&mut self) {

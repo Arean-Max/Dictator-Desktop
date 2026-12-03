@@ -239,7 +239,7 @@ fn draw_hf_hub(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.add_space(6.0);
             let ratio = dl.total.filter(|t| *t > 0).map_or(0.0, |t| dl.received as f32 / t as f32);
             let mb = dl.received / (1024 * 1024);
-            ui.add(egui::ProgressBar::new(ratio).text(format!("Downloading {} ({mb} MB)", dl.filename)));
+            ui.add(egui::ProgressBar::new(ratio).text(format!("Downloading {}/{} ({mb} MB)", dl.repo_id, dl.filename)));
         }
 
         let repos = state.hf_repos.clone();

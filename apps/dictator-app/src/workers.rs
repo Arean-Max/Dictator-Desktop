@@ -607,6 +607,7 @@ async fn run_bot_loop(
         let _ = tx.send(AppEvent::BotUpdated(BotEvent::Error(
             "Telegram bot authentication failed".into(),
         )));
+        let _ = tx.send(AppEvent::BotUpdated(BotEvent::Stopped));
         return;
     };
     let name = me.username.unwrap_or(me.first_name);

@@ -1,3 +1,6 @@
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
 mod dot_scope_view;
 mod pages;
 mod section;
@@ -5,14 +8,19 @@ mod sidebar;
 mod state;
 mod status_panel;
 mod theme;
+mod tray;
 mod widgets;
 mod workers;
 
+use app::DictatorApp;
 use dictator_core::LayoutMetrics;
 use eframe::egui;
-use theme::MonoTheme;
 
 fn main() -> eframe::Result<()> {
+    if std::env::args().any(|a| a == "--daemon") {
+        let _ = tray::run_daemon();
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([LayoutMetrics::WINDOW_WIDTH, LayoutMetrics::WINDOW_HEIGHT])
@@ -22,19 +30,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Dictator",
         options,
-        Box::new(|cc| {
-            MonoTheme::from_dark(true).apply(&cc.egui_ctx);
-            Ok(Box::new(StubApp))
-        }),
+        Box::new(|cc| Ok(Box::new(DictatorApp::new(cc)))),
     )
-}
-
-struct StubApp;
-
-impl eframe::App for StubApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.label("Dictator");
-        });
-    }
 }
