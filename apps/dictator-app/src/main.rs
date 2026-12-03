@@ -1,3 +1,4 @@
+mod dot_scope_view;
 mod theme;
 mod widgets;
 

@@ -12,5 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 dictator-core = { path = "../../crates/dictator-core" }
+dictator-dictation = { path = "../../crates/dictator-dictation" }
 eframe.workspace = true
 egui.workspace = true
