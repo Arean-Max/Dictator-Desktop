@@ -34,4 +34,28 @@ impl MonoPalette {
         switch_off: Rgb::from_hex(0x3a3a3a),
         list_background: Rgb::from_hex(0x000000),
     };
+
+    pub const LIGHT: Self = Self {
+        dark: false,
+        background: Rgb::from_hex(0xffffff),
+        card: Rgb::from_hex(0xefefef),
+        border: Rgb::from_hex(0xe3e3e3),
+        text: Rgb::from_hex(0x000000),
+        gray_text: Rgb::from_hex(0x7a7a7a),
+        gray_foreground: Rgb::from_hex(0xc8c8c8),
+        switch_on: Rgb::from_hex(0x000000),
+        switch_off: Rgb::from_hex(0xc8c8c8),
+        list_background: Rgb::from_hex(0xf3f3f3),
+    };
 }
+
+pub struct AccentColors;
+
+impl AccentColors {
+    pub const ACCENT: Rgb = Rgb(41, 158, 242);
+    pub const VIOLET: Rgb = Rgb(125, 92, 250);
+    pub const MINT: Rgb = Rgb(51, 204, 158);
+    pub const AMBER: Rgb = Rgb(250, 176, 51);
+    pub const ROSE: Rgb = Rgb(245, 92, 107);
+}
+
