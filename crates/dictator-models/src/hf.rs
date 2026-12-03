@@ -1,7 +1,11 @@
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dictator_core::CoreError;
+use dictator_guard::sanitize::resolve_under;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HfModelPreset {
@@ -151,6 +155,67 @@ impl HfClient {
             })
             .collect())
     }
+
+    pub async fn download_file<F>(
+        &self,
+        repo_id: &str,
+        filename: &str,
+        dest_dir: &Path,
+        expected_sha256: Option<&str>,
+        token: Option<&str>,
+        mut on_progress: F,
+    ) -> Result<PathBuf, CoreError>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
+        validate_repo_id(repo_id)?;
+        let safe_target = resolve_under(dest_dir, filename)?;
+        if let Some(parent) = safe_target.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let url = format!("https://huggingface.co/{repo_id}/resolve/main/{filename}?download=true");
+        let mut req = self.http.get(url);
+        if let Some(t) = token.filter(|s| !s.is_empty()) {
+            req = req.bearer_auth(t);
+        }
+        let mut resp = req
+            .send()
+            .await
+            .map_err(|e| CoreError::Io(e.to_string()))?
+            .error_for_status()
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        let total = resp.content_length();
+        let part_path = safe_target.with_extension("part");
+        let mut file = tokio::fs::File::create(&part_path).await?;
+        let mut hasher = Sha256::new();
+        let mut downloaded = 0u64;
+        while let Some(chunk) = resp.chunk().await.map_err(|e| CoreError::Io(e.to_string()))? {
+            file.write_all(&chunk).await?;
+            hasher.update(&chunk);
+            downloaded += chunk.len() as u64;
+            on_progress(downloaded, total);
+        }
+        file.flush().await?;
+        drop(file);
+        if let Some(expected) = expected_sha256 {
+            let actual = hex_lower(&hasher.finalize());
+            if !actual.eq_ignore_ascii_case(expected) {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err(CoreError::Permission("sha256 mismatch on downloaded model".into()));
+            }
+        }
+        tokio::fs::rename(&part_path, &safe_target).await?;
+        Ok(safe_target)
+    }
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
 }
 
 pub fn validate_repo_id(repo_id: &str) -> Result<(), CoreError> {
