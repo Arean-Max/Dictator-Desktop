@@ -1,4 +1,5 @@
 mod dot_scope_view;
+mod pages;
 mod section;
 mod sidebar;
 mod state;
