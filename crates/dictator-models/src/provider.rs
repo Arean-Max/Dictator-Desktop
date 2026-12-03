@@ -41,6 +41,29 @@ impl ModelProvider {
         }
         is_local_ai_endpoint(&s).then_some(s)
     }
+
+    pub fn auth_headers(&self, key: &str) -> Vec<(String, String)> {
+        if (self.is_local || self.is_custom) && (key.is_empty() || key == "local") {
+            return Vec::new();
+        }
+        let mut headers = vec![("Authorization".into(), format!("Bearer {key}"))];
+        if self.id == "anthropic" {
+            headers.push(("x-api-key".into(), key.to_string()));
+            headers.push(("anthropic-version".into(), "2023-06-01".into()));
+        }
+        headers
+    }
+
+    pub fn pick_best_model(&self, available: &[String]) -> Option<String> {
+        if !self.default_model.is_empty() && available.iter().any(|m| m == &self.default_model) {
+            return Some(self.default_model.clone());
+        }
+        available
+            .iter()
+            .find(|m| !m.to_ascii_lowercase().contains("embed"))
+            .or_else(|| available.first())
+            .cloned()
+    }
 }
 
 fn entry(id: &str, title: &str, base_url: &str, is_local: bool) -> ModelProvider {
