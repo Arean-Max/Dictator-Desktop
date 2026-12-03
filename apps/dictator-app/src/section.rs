@@ -102,3 +102,20 @@ pub fn search_sections(query: &str) -> Vec<(Section, &'static str)> {
         .filter(|(sec, kw)| sec.title().to_ascii_lowercase().contains(&q) || kw.contains(&q))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_finds_model_and_telegram_sections() {
+        let hf = search_sections("huggingface");
+        assert_eq!(hf.first().map(|x| x.0), Some(Section::Model));
+
+        let bot = search_sections("botfather");
+        assert_eq!(bot.first().map(|x| x.0), Some(Section::Telegram));
+
+        assert!(search_sections("   ").is_empty());
+        assert!(search_sections("nonexistent_xyz").is_empty());
+    }
+}
