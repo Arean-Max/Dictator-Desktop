@@ -146,6 +146,34 @@ impl MemoryStore {
         Ok(())
     }
 
+    pub fn search_memories(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>, CoreError> {
+        let tokens: Vec<String> = query
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .filter(|w| !w.is_empty())
+            .collect();
+        if tokens.is_empty() {
+            return Ok(Vec::new());
+        }
+        let all = self.list_memories(limit.max(50).min(500))?;
+        let mut hits = Vec::new();
+        for rec in all {
+            let words: Vec<String> = rec
+                .content
+                .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+                .map(str::to_lowercase)
+                .filter(|w| !w.is_empty())
+                .collect();
+            if tokens.iter().all(|tok| words.iter().any(|w| w == tok)) {
+                hits.push(rec);
+                if hits.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(hits)
+    }
+
     pub fn log_activity(&self, action: &str, outcome: &str, detail: &str) -> Result<(), CoreError> {
         self.conn
             .execute(

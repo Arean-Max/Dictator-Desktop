@@ -1,5 +1,7 @@
 use dictator_guard::ssrf::is_local_ai_endpoint;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelProvider {
@@ -9,6 +11,10 @@ pub struct ModelProvider {
     pub default_model: String,
     pub is_local: bool,
     pub is_custom: bool,
+    #[serde(default)]
+    pub public_model_list: bool,
+    #[serde(skip)]
+    pub chat_model_type: Option<&'static str>,
 }
 
 impl ModelProvider {
@@ -19,6 +25,16 @@ impl ModelProvider {
             entry("llamacpp", "llama.cpp Server", "http://127.0.0.1:8080/v1", true),
             entry("hf-local", "Hugging Face (Local GGUF)", "http://127.0.0.1:8080/v1", true),
             entry("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", false),
+            ModelProvider {
+                id: "aimlapi".into(),
+                title: "AI/ML API".into(),
+                base_url: "https://api.aimlapi.com/v1".into(),
+                default_model: "anthropic/claude-sonnet-5.5".into(),
+                is_local: false,
+                is_custom: false,
+                public_model_list: true,
+                chat_model_type: Some("openai/chat-completions"),
+            },
             entry("anthropic", "Claude (Anthropic)", "https://api.anthropic.com/v1", false),
             entry("openai", "OpenAI", "https://api.openai.com/v1", false),
             entry("xai", "Grok (xAI)", "https://api.x.ai/v1", false),
@@ -29,6 +45,8 @@ impl ModelProvider {
                 default_model: String::new(),
                 is_local: false,
                 is_custom: true,
+                public_model_list: false,
+                chat_model_type: None,
             },
         ]
     }
@@ -46,6 +64,27 @@ impl ModelProvider {
         }
         let s = s.trim_end_matches('/').to_string();
         is_local_ai_endpoint(&s).then_some(s)
+    }
+
+    pub fn filter_chat_models(&self, json: &Value) -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        let Some(rows) = json["data"].as_array() else {
+            return out;
+        };
+        for row in rows {
+            if let Some(expected_type) = self.chat_model_type {
+                if row["type"].as_str() != Some(expected_type) {
+                    continue;
+                }
+            }
+            if let Some(id) = row["id"].as_str().filter(|s| !s.is_empty())
+                && seen.insert(id.to_string())
+            {
+                out.push(id.to_string());
+            }
+        }
+        out
     }
 
     pub fn auth_headers(&self, key: &str) -> Vec<(String, String)> {
@@ -80,5 +119,7 @@ fn entry(id: &str, title: &str, base_url: &str, is_local: bool) -> ModelProvider
         default_model: String::new(),
         is_local,
         is_custom: false,
+        public_model_list: id == "ollama",
+        chat_model_type: None,
     }
 }
