@@ -131,16 +131,74 @@ pub fn host_system_metrics(workspace: &Path) -> SystemMetrics {
 }
 
 fn sample_cpu_percent(cores: usize) -> u8 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static PREV_IDLE: AtomicU64 = AtomicU64::new(0);
+    static PREV_TOTAL: AtomicU64 = AtomicU64::new(0);
+
     #[cfg(target_os = "linux")]
     {
+        if let Ok(raw) = std::fs::read_to_string("/proc/stat")
+            && let Some(line) = raw.lines().next()
+        {
+            let vals: Vec<u64> = line
+                .split_whitespace()
+                .skip(1)
+                .filter_map(|s| s.parse::<u64>().ok())
+                .collect();
+            if vals.len() >= 4 {
+                let idle = vals[3] + vals.get(4).copied().unwrap_or(0);
+                let total: u64 = vals.iter().sum();
+                let pi = PREV_IDLE.swap(idle, Ordering::Relaxed);
+                let pt = PREV_TOTAL.swap(total, Ordering::Relaxed);
+                if pt > 0 && total > pt {
+                    let dt = total - pt;
+                    let di = idle.saturating_sub(pi);
+                    let pct = dt.saturating_sub(di) * 100 / dt;
+                    return pct.clamp(1, 100) as u8;
+                }
+            }
+        }
         if let Ok(raw) = std::fs::read_to_string("/proc/loadavg")
             && let Some(load1) = raw.split_whitespace().next().and_then(|s| s.parse::<f32>().ok())
         {
             return ((load1 / cores.max(1) as f32) * 100.0).clamp(1.0, 100.0).round() as u8;
         }
     }
+
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct FileTime {
+            low: u32,
+            high: u32,
+        }
+        unsafe extern "system" {
+            fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        }
+        let to_u64 = |ft: FileTime| ((ft.high as u64) << 32) | (ft.low as u64);
+        let mut idle = FileTime { low: 0, high: 0 };
+        let mut kernel = FileTime { low: 0, high: 0 };
+        let mut user = FileTime { low: 0, high: 0 };
+        if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0 {
+            let idle_u = to_u64(idle);
+            let total_u = to_u64(kernel) + to_u64(user);
+            let pi = PREV_IDLE.swap(idle_u, Ordering::Relaxed);
+            let pt = PREV_TOTAL.swap(total_u, Ordering::Relaxed);
+            if pt > 0 && total_u > pt {
+                let dt = total_u - pt;
+                let di = idle_u.saturating_sub(pi);
+                let pct = dt.saturating_sub(di) * 100 / dt;
+                return pct.clamp(1, 100) as u8;
+            }
+            if total_u > 0 {
+                let pct = total_u.saturating_sub(idle_u) * 100 / total_u;
+                return pct.clamp(1, 100) as u8;
+            }
+        }
+    }
+
     let _ = cores;
-    12
+    0
 }
 
 fn sample_disk_usage(path: &Path) -> (f32, f32, u8) {
@@ -164,6 +222,34 @@ fn sample_disk_usage(path: &Path) -> (f32, f32, u8) {
             }
         }
     }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        unsafe extern "system" {
+            fn GetDiskFreeSpaceExW(
+                dir: *const u16,
+                free_avail: *mut u64,
+                total_bytes: *mut u64,
+                total_free: *mut u64,
+            ) -> i32;
+        }
+        let target = if path.exists() { path } else { Path::new("C:\\") };
+        let mut wide: Vec<u16> = target.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut avail = 0u64;
+        let mut total = 0u64;
+        let mut free = 0u64;
+        if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) } != 0
+            && total > 0
+        {
+            let used = total.saturating_sub(free);
+            let gb = 1024.0 * 1024.0 * 1024.0;
+            let pct = ((used * 100) / total).min(100) as u8;
+            return (used as f32 / gb, total as f32 / gb, pct);
+        }
+    }
+
     let _ = path;
     (0.0, 0.0, 0)
 }
