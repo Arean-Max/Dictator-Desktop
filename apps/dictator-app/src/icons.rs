@@ -21,6 +21,16 @@ pub enum IconKind {
     Tray,
     Theme,
     Chevron,
+    Keyboard,
+    ArrowsLR,
+    Wand,
+    Bolt,
+    Plus,
+    Sparkle,
+    Terminal,
+    Disk,
+    Check,
+    KeyChip,
 }
 
 pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) {
@@ -73,7 +83,7 @@ pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) 
                 painter.circle_filled(pos2(c.x + dx * s, c.y - s * 0.08), s * 0.09, color);
             }
         }
-        IconKind::Model => {
+        IconKind::Model | IconKind::KeyChip => {
             let body = Rect::from_center_size(c, vec2(s * 0.95, s * 0.95));
             painter.rect_stroke(body, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
             let core = Rect::from_center_size(c, vec2(s * 0.42, s * 0.42));
@@ -189,6 +199,64 @@ pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) 
                 pos2(c.x - s * 0.24, c.y - s * 0.44),
                 pos2(c.x + s * 0.24, c.y),
                 pos2(c.x - s * 0.24, c.y + s * 0.44),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        IconKind::Keyboard => {
+            let kb = Rect::from_center_size(c, vec2(s * 1.35, s * 0.85));
+            painter.rect_stroke(kb, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
+            painter.line_segment([pos2(c.x - s * 0.35, c.y + s * 0.20), pos2(c.x + s * 0.35, c.y + s * 0.20)], stroke);
+        }
+        IconKind::ArrowsLR => {
+            painter.line_segment([pos2(c.x - s * 0.58, c.y), pos2(c.x + s * 0.58, c.y)], stroke);
+            painter.line_segment([pos2(c.x - s * 0.32, c.y - s * 0.28), pos2(c.x - s * 0.58, c.y)], stroke);
+            painter.line_segment([pos2(c.x - s * 0.32, c.y + s * 0.28), pos2(c.x - s * 0.58, c.y)], stroke);
+            painter.line_segment([pos2(c.x + s * 0.32, c.y - s * 0.28), pos2(c.x + s * 0.58, c.y)], stroke);
+            painter.line_segment([pos2(c.x + s * 0.32, c.y + s * 0.28), pos2(c.x + s * 0.58, c.y)], stroke);
+        }
+        IconKind::Wand => {
+            painter.line_segment([pos2(c.x - s * 0.52, c.y + s * 0.52), pos2(c.x + s * 0.45, c.y - s * 0.45)], stroke);
+            painter.circle_filled(pos2(c.x + s * 0.48, c.y - s * 0.48), s * 0.16, color);
+        }
+        IconKind::Bolt => {
+            let pts = vec![
+                pos2(c.x + s * 0.12, c.y - s * 0.68),
+                pos2(c.x - s * 0.42, c.y + s * 0.06),
+                pos2(c.x + s * 0.04, c.y + s * 0.06),
+                pos2(c.x - s * 0.14, c.y + s * 0.68),
+                pos2(c.x + s * 0.42, c.y - s * 0.06),
+                pos2(c.x - s * 0.04, c.y - s * 0.06),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        IconKind::Plus => {
+            painter.line_segment([pos2(c.x - s * 0.52, c.y), pos2(c.x + s * 0.52, c.y)], stroke);
+            painter.line_segment([pos2(c.x, c.y - s * 0.52), pos2(c.x, c.y + s * 0.52)], stroke);
+        }
+        IconKind::Sparkle => {
+            for ang in [0.0f32, std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_4 * 3.0] {
+                let dx = ang.cos() * s * 0.58;
+                let dy = ang.sin() * s * 0.58;
+                painter.line_segment([pos2(c.x - dx, c.y - dy), pos2(c.x + dx, c.y + dy)], stroke);
+            }
+        }
+        IconKind::Terminal => {
+            let box_r = Rect::from_center_size(c, vec2(s * 1.32, s * 1.0));
+            painter.rect_stroke(box_r, CornerRadius::same(3), stroke, egui::StrokeKind::Middle);
+            painter.line_segment([pos2(c.x - s * 0.34, c.y - s * 0.22), pos2(c.x - s * 0.12, c.y)], stroke);
+            painter.line_segment([pos2(c.x - s * 0.34, c.y + s * 0.22), pos2(c.x - s * 0.12, c.y)], stroke);
+            painter.line_segment([pos2(c.x + s * 0.02, c.y + s * 0.22), pos2(c.x + s * 0.36, c.y + s * 0.22)], stroke);
+        }
+        IconKind::Disk => {
+            let box_r = Rect::from_center_size(c, vec2(s * 1.15, s * 1.15));
+            painter.rect_stroke(box_r, CornerRadius::same(3), stroke, egui::StrokeKind::Middle);
+            painter.circle_filled(pos2(c.x, c.y + s * 0.12), s * 0.20, color);
+        }
+        IconKind::Check => {
+            let pts = vec![
+                pos2(c.x - s * 0.42, c.y + s * 0.02),
+                pos2(c.x - s * 0.10, c.y + s * 0.34),
+                pos2(c.x + s * 0.44, c.y - s * 0.32),
             ];
             painter.add(egui::Shape::line(pts, stroke));
         }
