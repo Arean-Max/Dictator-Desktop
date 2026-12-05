@@ -5,6 +5,7 @@ use eframe::egui::{
 };
 
 use crate::icons::{draw_icon, IconKind};
+use crate::l10n::tr;
 use crate::section::{search_sections, Section};
 use crate::state::AppState;
 use crate::theme::MonoTheme;
@@ -41,6 +42,7 @@ pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 }
 
 fn draw_search_bar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
     Frame::NONE
         .fill(theme.tile_bg)
         .corner_radius(CornerRadius::same(9))
@@ -53,7 +55,7 @@ fn draw_search_bar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 ui.add_space(4.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut state.search_query)
-                        .hint_text("Search")
+                        .hint_text(tr(lang, "Поиск", "Search"))
                         .frame(Frame::NONE)
                         .desired_width(ui.available_width() - 20.0),
                 );
@@ -74,16 +76,21 @@ fn draw_search_bar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 }
 
 fn draw_search_results(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
-    let matches = search_sections(&state.search_query);
+    let lang = state.config.language;
+    let matches = search_sections(&state.search_query, lang);
     if matches.is_empty() {
         ui.add_space(16.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("No matching settings").size(12.0).color(theme.muted));
+            ui.label(
+                RichText::new(tr(lang, "Ничего не найдено", "No matching settings"))
+                    .size(12.0)
+                    .color(theme.muted),
+            );
         });
         return;
     }
     for (sec, _) in matches {
-        if sidebar_row(ui, theme, sec, state.section == sec, section_badge(state, theme, sec)) {
+        if sidebar_row(ui, theme, state, sec, state.section == sec, section_badge(state, theme, sec)) {
             state.section = sec;
             state.search_query.clear();
         }
@@ -91,17 +98,18 @@ fn draw_search_results(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 }
 
 fn draw_grouped_sections(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
     for (label, sections) in Section::groups() {
-        if let Some(title) = label {
+        if let Some((ru, en)) = label {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.label(RichText::new(*title).size(11.5).strong().color(theme.muted));
+                ui.label(RichText::new(tr(lang, ru, en)).size(11.5).strong().color(theme.muted));
             });
             ui.add_space(4.0);
         }
         for &sec in *sections {
-            if sidebar_row(ui, theme, sec, state.section == sec, section_badge(state, theme, sec)) {
+            if sidebar_row(ui, theme, state, sec, state.section == sec, section_badge(state, theme, sec)) {
                 state.section = sec;
             }
         }
@@ -120,10 +128,12 @@ fn section_badge(state: &AppState, theme: MonoTheme, sec: Section) -> Option<(&'
 fn sidebar_row(
     ui: &mut Ui,
     theme: MonoTheme,
+    state: &AppState,
     sec: Section,
     active: bool,
     badge: Option<(&'static str, Color32)>,
 ) -> bool {
+    let lang = state.config.language;
     let desired = Vec2::new(ui.available_width(), 34.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -139,21 +149,20 @@ fn sidebar_row(
     let fg = if active { theme.active_fg } else { theme.text };
     let mut row_ui = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(rect.shrink2(Vec2::new(8.0, 4.0)))
+            .max_rect(rect.shrink2(Vec2::new(9.0, 4.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     let (icon_rect, _) = row_ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-    let badge_bg = if active {
-        theme.active_fg.linear_multiply(0.16)
+    if active {
+        let inner = Rect::from_center_size(icon_rect.center(), Vec2::splat(16.0));
+        draw_icon(row_ui.painter(), inner, sec.icon(), theme.active_fg);
     } else {
-        theme.active_bg
-    };
-    let badge_fg = theme.active_fg;
-    row_ui.painter().rect_filled(icon_rect, CornerRadius::same(6), badge_bg);
-    let inner = Rect::from_center_size(icon_rect.center(), Vec2::splat(14.0));
-    draw_icon(row_ui.painter(), inner, sec.icon(), badge_fg);
+        row_ui.painter().rect_filled(icon_rect, CornerRadius::same(6), theme.active_bg);
+        let inner = Rect::from_center_size(icon_rect.center(), Vec2::splat(14.0));
+        draw_icon(row_ui.painter(), inner, sec.icon(), theme.active_fg);
+    }
     row_ui.add_space(9.0);
-    row_ui.label(RichText::new(sec.title()).size(13.0).color(fg));
+    row_ui.label(RichText::new(sec.title(lang)).size(13.0).color(fg));
     if let Some((tag, color)) = badge {
         row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let badge_fg = if active { fg } else { color };
@@ -164,6 +173,7 @@ fn sidebar_row(
 }
 
 fn draw_status_trigger(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
     let size = Vec2::new(ui.available_width(), LayoutMetrics::SIDEBAR_STATUS_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
 
@@ -187,15 +197,19 @@ fn draw_status_trigger(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let dot_color = if state.capture.is_some() {
         theme.danger
     } else if state.agent_running {
-        theme.ok
+        theme.text
     } else {
         theme.muted
     };
-    ui.painter().circle_filled(egui::pos2(rect.left() + 14.0, rect.top() + 18.0), 3.8, dot_color);
+    ui.painter().circle_filled(egui::pos2(rect.left() + 14.0, rect.center().y), 3.6, dot_color);
 
-    let title = if state.agent_running { "Running" } else { "Stopped" };
+    let title = if state.agent_running {
+        tr(lang, "Работает", "Running")
+    } else {
+        tr(lang, "Остановлен", "Stopped")
+    };
     let sub = if state.bot_running {
-        "Telegram connected".to_string()
+        tr(lang, "Telegram подключён", "Telegram connected").to_string()
     } else if !state.config.model.is_empty() {
         state.config.model.clone()
     } else {
@@ -217,16 +231,12 @@ fn draw_status_trigger(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         theme.muted,
     );
 
-    let btn_bg = if btn_resp.hovered() {
-        theme.active_bg.linear_multiply(0.85)
-    } else {
-        theme.tile_bg
-    };
+    let btn_bg = if btn_resp.hovered() { theme.active_bg } else { theme.tile_bg };
     let glyph_fg = if btn_resp.hovered() { theme.active_fg } else { theme.text };
     ui.painter().circle_filled(btn_center, 12.0, btn_bg);
     if state.agent_running {
-        let sq = Rect::from_center_size(btn_center, Vec2::splat(8.0));
-        ui.painter().rect_filled(sq, CornerRadius::same(2), glyph_fg);
+        let sq = Rect::from_center_size(btn_center, Vec2::splat(7.5));
+        ui.painter().rect_filled(sq, CornerRadius::same(1), glyph_fg);
     } else {
         let pts = vec![
             egui::pos2(btn_center.x - 3.0, btn_center.y - 4.5),
