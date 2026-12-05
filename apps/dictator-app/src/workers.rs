@@ -9,7 +9,7 @@ use dictator_guard::{ActionRule, TelegramPolicy};
 use dictator_ipc::{serve_ipc, IpcRequest, IpcResponse};
 use dictator_models::{probe_provider_models, HfClient, HfModelFile, LocalModelFile};
 use dictator_proxy::{start_proxy, ProxyPolicy, ProxyState, UpstreamTarget};
-use dictator_sandbox::{host_memory_stats, run_sandboxed, SandboxSpec};
+use dictator_sandbox::{host_memory_stats, host_system_metrics, run_sandboxed, SandboxSpec};
 use dictator_telegram::{
     classify_intake, split_message, BotOwner, BotUpdate, IntakeDecision, PairingOutcome,
     TelegramBotClient,
@@ -330,6 +330,11 @@ impl AppState {
         if raw.is_empty() || self.sandbox_running {
             return;
         }
+        self.terminal_log.push(format!("~/work $ {raw}"));
+        if self.terminal_log.len() > 80 {
+            let trim = self.terminal_log.len() - 80;
+            self.terminal_log.drain(0..trim);
+        }
         self.sandbox_running = true;
         self.sandbox_output = None;
         let (program, args) = shell_command(&raw);
@@ -460,6 +465,7 @@ impl AppState {
         }
         if self.last_stats_poll.elapsed().as_secs() >= 2 {
             self.host_stats = host_memory_stats();
+            self.sys_metrics = host_system_metrics(&self.paths.data_dir);
             self.last_stats_poll = Instant::now();
             self.llama_server
                 .lock()
@@ -518,10 +524,23 @@ impl AppState {
                 self.sandbox_running = false;
                 match res {
                     Ok(out) => {
+                        for line in out.stdout.lines().take(24) {
+                            self.terminal_log.push(line.to_string());
+                        }
+                        for line in out.stderr.lines().take(12) {
+                            self.terminal_log.push(format!("err: {line}"));
+                        }
+                        if self.terminal_log.len() > 80 {
+                            let trim = self.terminal_log.len() - 80;
+                            self.terminal_log.drain(0..trim);
+                        }
                         self.record_activity("sandbox", "ok", &format!("exit {}", out.exit_code));
                         self.sandbox_output = Some(out);
                     }
-                    Err(err) => self.error = Some(err),
+                    Err(err) => {
+                        self.terminal_log.push(format!("error: {err}"));
+                        self.error = Some(err);
+                    }
                 }
             }
             AppEvent::WhisperCompleted(res) => match res {
@@ -530,6 +549,23 @@ impl AppState {
                     self.last_transcript = text.clone();
                     if !text.is_empty() {
                         self.record_activity("dictation", "ok", "local whisper transcript");
+                        if self.dictation_ai_cleanup && self.proxy_port > 0 {
+                            let port = self.proxy_port;
+                            let token = self.proxy_token.clone();
+                            let model = if self.config.model.is_empty() { "default".to_string() } else { self.config.model.clone() };
+                            let tx = self.tx.clone();
+                            self.runtime.spawn(async move {
+                                let msgs = vec![
+                                    serde_json::json!({ "role": "system", "content": "Fix dictation punctuation and typos only. Output the cleaned text only." }),
+                                    serde_json::json!({ "role": "user", "content": text }),
+                                ];
+                                if let Ok(cleaned) = request_proxy_completion(port, &token, &model, 512, msgs).await
+                                    && !cleaned.trim().is_empty()
+                                {
+                                    let _ = tx.send(AppEvent::TranscriptCleaned(cleaned));
+                                }
+                            });
+                        }
                     }
                 }
                 Err(err) => {
@@ -537,6 +573,9 @@ impl AppState {
                     self.error = Some(err);
                 }
             },
+            AppEvent::TranscriptCleaned(cleaned) => {
+                self.last_transcript = cleaned;
+            }
             AppEvent::BotUpdated(bot_ev) => self.handle_bot_event(bot_ev),
         }
     }

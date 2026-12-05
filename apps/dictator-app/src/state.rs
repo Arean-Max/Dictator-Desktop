@@ -14,8 +14,8 @@ use dictator_models::{
 };
 use dictator_proxy::ProxyState;
 use dictator_sandbox::{
-    detect_backend, host_memory_stats, ActivityEntry, HostStats, MemoryKind, MemoryRecord,
-    MemoryStore, SandboxBackend, SandboxOutput,
+    detect_backend, host_memory_stats, host_system_metrics, ActivityEntry, HostStats, MemoryKind,
+    MemoryRecord, MemoryStore, SandboxBackend, SandboxOutput, SystemMetrics,
 };
 use dictator_telegram::{BotOwner, BotPairing};
 use dictator_vault::SecretVault;
@@ -83,6 +83,7 @@ pub enum AppEvent {
     BotUpdated(BotEvent),
     ProxyReady(Result<u16, String>),
     WhisperCompleted(Result<String, String>),
+    TranscriptCleaned(String),
 }
 
 pub struct AppState {
@@ -123,6 +124,8 @@ pub struct AppState {
     pub providers: Vec<ModelProvider>,
     pub provider_probes: BTreeMap<String, (HealthStatus, Vec<String>)>,
     pub local_models: Vec<LocalModelFile>,
+    pub model_show_add: bool,
+    pub model_show_picker: bool,
     pub hf_query: String,
     pub hf_searching: bool,
     pub hf_repos: Vec<HfRepoSummary>,
@@ -133,7 +136,9 @@ pub struct AppState {
     pub api_key_input: Zeroizing<String>,
 
     pub dictation_enabled: bool,
-    pub dictation_mode: String,
+    pub dictation_side: usize,
+    pub dictation_ai_cleanup: bool,
+    pub hotkey_picker_open: bool,
     pub capture: Option<AudioCapture>,
     pub dot_scope: DotScopeSimulation,
     pub last_transcript: String,
@@ -141,10 +146,13 @@ pub struct AppState {
 
     pub backend: SandboxBackend,
     pub host_stats: HostStats,
+    pub sys_metrics: SystemMetrics,
     pub last_stats_poll: Instant,
+    pub computer_tab: usize,
     pub sandbox_cmd: String,
     pub sandbox_running: bool,
     pub sandbox_output: Option<SandboxOutput>,
+    pub terminal_log: Vec<String>,
 
     pub telegram: TelegramState,
     pub pairing: Arc<Mutex<BotPairing>>,
@@ -210,6 +218,7 @@ impl AppState {
         let activities = memory_store.as_ref().and_then(|s| s.recent_activity(120).ok()).unwrap_or_default();
         let vault_has_file = paths.vault_file().exists();
         let proxy_token = Zeroizing::new(random_hex_token());
+        let sys_metrics = host_system_metrics(&paths.data_dir);
 
         let mut state = Self {
             section: Section::Home,
@@ -245,6 +254,8 @@ impl AppState {
             providers: ModelProvider::builtin(),
             provider_probes: BTreeMap::new(),
             local_models,
+            model_show_add: false,
+            model_show_picker: false,
             hf_query: String::new(),
             hf_searching: false,
             hf_repos: Vec::new(),
@@ -253,18 +264,23 @@ impl AppState {
             hf_loading_files: false,
             hf_download: None,
             api_key_input: Zeroizing::new(String::new()),
-            dictation_enabled: false,
-            dictation_mode: "Push-to-talk".into(),
+            dictation_enabled: true,
+            dictation_side: 1,
+            dictation_ai_cleanup: false,
+            hotkey_picker_open: false,
             capture: None,
             dot_scope: DotScopeSimulation::new(DotScopeTuning::default()),
             last_transcript: String::new(),
             last_frame: Instant::now(),
             backend: detect_backend(),
             host_stats: host_memory_stats(),
+            sys_metrics,
             last_stats_poll: Instant::now(),
+            computer_tab: 0,
             sandbox_cmd: "ls -la".into(),
             sandbox_running: false,
             sandbox_output: None,
+            terminal_log: vec!["~/work $ ls -la".into()],
             telegram,
             pairing: Arc::new(Mutex::new(BotPairing::default())),
             bot_token_input: Zeroizing::new(String::new()),
