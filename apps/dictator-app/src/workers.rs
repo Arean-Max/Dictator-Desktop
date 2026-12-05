@@ -109,29 +109,58 @@ impl AppState {
         }
     }
 
+    pub fn sync_ipc_snapshot(&self) {
+        let mut snap = self.ipc_snapshot.write().unwrap_or_else(|e| e.into_inner());
+        snap.running = self.agent_running;
+        snap.provider = self.config.provider.clone();
+        snap.model = self.config.model.clone();
+    }
+
     fn start_ipc_server(&mut self) {
         if self.ipc_handle.is_some() {
             return;
         }
+        self.sync_ipc_snapshot();
         let endpoint = self.paths.ipc_endpoint();
         let usage = Arc::clone(&self.usage);
-        let provider = self.config.provider.clone();
-        let model = self.config.model.clone();
-        let running = self.bot_running;
+        let snap_ref = Arc::clone(&self.ipc_snapshot);
+        let tx = self.tx.clone();
         if let Ok(handle) = self.runtime.block_on(serve_ipc(&endpoint, move |req| match req {
             IpcRequest::Ping => IpcResponse::Ok { message: "pong".into() },
-            IpcRequest::Status => IpcResponse::State {
-                running,
-                provider: provider.clone(),
-                model: model.clone(),
-                requests_today: usage.used_today(),
-            },
-            IpcRequest::StartAgent | IpcRequest::StopAgent => IpcResponse::Ok {
-                message: "managed by desktop ui".into(),
-            },
-            IpcRequest::SelectModel { provider, model } => IpcResponse::Ok {
-                message: format!("{provider}/{model}"),
-            },
+            IpcRequest::Status => {
+                let snap = snap_ref.read().unwrap_or_else(|e| e.into_inner()).clone();
+                IpcResponse::State {
+                    running: snap.running,
+                    provider: snap.provider,
+                    model: snap.model,
+                    requests_today: usage.used_today(),
+                }
+            }
+            IpcRequest::StartAgent => {
+                let _ = tx.send(AppEvent::IpcCommand(IpcRequest::StartAgent));
+                IpcResponse::Ok { message: "starting agent".into() }
+            }
+            IpcRequest::StopAgent => {
+                let _ = tx.send(AppEvent::IpcCommand(IpcRequest::StopAgent));
+                IpcResponse::Ok { message: "stopping agent".into() }
+            }
+            IpcRequest::ToggleDictation => {
+                let _ = tx.send(AppEvent::IpcCommand(IpcRequest::ToggleDictation));
+                IpcResponse::Ok { message: "toggled dictation".into() }
+            }
+            IpcRequest::ShowSection { ref section } => {
+                let _ = tx.send(AppEvent::IpcCommand(IpcRequest::ShowSection {
+                    section: section.clone(),
+                }));
+                IpcResponse::Ok { message: format!("opened {section}") }
+            }
+            IpcRequest::SelectModel { ref provider, ref model } => {
+                let _ = tx.send(AppEvent::IpcCommand(IpcRequest::SelectModel {
+                    provider: provider.clone(),
+                    model: model.clone(),
+                }));
+                IpcResponse::Ok { message: format!("{provider}/{model}") }
+            }
         })) {
             self.ipc_handle = Some(handle);
         }
@@ -473,6 +502,7 @@ impl AppState {
                 .unload_if_idle(self.config.auto_unload_idle_secs);
         }
         self.save_config_if_dirty();
+        self.sync_ipc_snapshot();
     }
 
     fn handle_event(&mut self, ev: AppEvent) {
@@ -576,7 +606,33 @@ impl AppState {
             AppEvent::TranscriptCleaned(cleaned) => {
                 self.last_transcript = cleaned;
             }
+            AppEvent::IpcCommand(cmd) => self.handle_ipc_command(cmd),
             AppEvent::BotUpdated(bot_ev) => self.handle_bot_event(bot_ev),
+        }
+    }
+
+    fn handle_ipc_command(&mut self, cmd: IpcRequest) {
+        match cmd {
+            IpcRequest::StartAgent if !self.agent_running => self.toggle_agent_running(),
+            IpcRequest::StopAgent if self.agent_running => self.toggle_agent_running(),
+            IpcRequest::ToggleDictation => self.toggle_dictation(),
+            IpcRequest::ShowSection { section } => {
+                if let Some(sec) = crate::section::Section::from_slug(&section) {
+                    self.section = sec;
+                }
+            }
+            IpcRequest::SelectModel { provider, model } => {
+                if dictator_models::ModelProvider::by_id(&provider).is_some() {
+                    self.config.provider = provider;
+                    if !model.is_empty() {
+                        self.config.model = model;
+                    }
+                    self.sync_proxy_target();
+                    self.probe_provider(&self.config.provider);
+                    self.sync_ipc_snapshot();
+                }
+            }
+            _ => {}
         }
     }
 

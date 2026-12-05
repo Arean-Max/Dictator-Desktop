@@ -24,7 +24,15 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
+use dictator_ipc::IpcRequest;
 use crate::section::Section;
+
+#[derive(Debug, Clone, Default)]
+pub struct IpcStatusSnapshot {
+    pub running: bool,
+    pub provider: String,
+    pub model: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -84,6 +92,7 @@ pub enum AppEvent {
     ProxyReady(Result<u16, String>),
     WhisperCompleted(Result<String, String>),
     TranscriptCleaned(String),
+    IpcCommand(IpcRequest),
 }
 
 pub struct AppState {
@@ -119,6 +128,7 @@ pub struct AppState {
     pub proxy_token: Zeroizing<String>,
     pub proxy_handle: Option<JoinHandle<()>>,
     pub ipc_handle: Option<JoinHandle<()>>,
+    pub ipc_snapshot: Arc<RwLock<IpcStatusSnapshot>>,
     pub llama_server: Arc<Mutex<LocalLlamaServer>>,
 
     pub providers: Vec<ModelProvider>,
@@ -226,6 +236,11 @@ impl AppState {
         let vault_has_file = paths.vault_file().exists();
         let proxy_token = Zeroizing::new(random_hex_token());
         let sys_metrics = host_system_metrics(&paths.data_dir);
+        let ipc_snapshot = Arc::new(RwLock::new(IpcStatusSnapshot {
+            running: true,
+            provider: config.provider.clone(),
+            model: config.model.clone(),
+        }));
 
         let mut state = Self {
             section: Section::Home,
@@ -257,6 +272,7 @@ impl AppState {
             proxy_token,
             proxy_handle: None,
             ipc_handle: None,
+            ipc_snapshot,
             llama_server: Arc::new(Mutex::new(LocalLlamaServer::new())),
             providers: ModelProvider::builtin(),
             provider_probes: BTreeMap::new(),
