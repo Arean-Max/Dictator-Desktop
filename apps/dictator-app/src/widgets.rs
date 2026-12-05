@@ -43,7 +43,11 @@ pub fn mono_switch(ui: &mut Ui, theme: MonoTheme, on: &mut bool, enabled: bool) 
     let fill = if enabled { track } else { track.linear_multiply(0.5) };
     ui.painter().rect_filled(rect, CornerRadius::same(11), fill);
     let knob_x = if *on { rect.right() - 11.0 } else { rect.left() + 11.0 };
-    ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 8.5, Color32::WHITE);
+    let knob_center = egui::pos2(knob_x, rect.center().y);
+    ui.painter().circle_filled(knob_center, 8.5, Color32::WHITE);
+    if !*on && !theme.dark {
+        ui.painter().circle_stroke(knob_center, 8.5, Stroke::new(0.5, Color32::from_black_alpha(28)));
+    }
     resp
 }
 
@@ -55,12 +59,20 @@ pub fn card_frame(theme: MonoTheme) -> Frame {
         .inner_margin(Margin::symmetric(14, 10))
 }
 
-pub fn divider(ui: &mut Ui, theme: MonoTheme) {
-    ui.add_space(4.0);
+pub fn inset_divider(ui: &mut Ui, theme: MonoTheme, left_indent: f32) {
+    ui.add_space(3.0);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::ZERO, theme.border);
-    ui.add_space(4.0);
+    let inset_rect = Rect::from_min_max(
+        egui::pos2((rect.left() + left_indent).min(rect.right()), rect.top()),
+        rect.max,
+    );
+    ui.painter().rect_filled(inset_rect, CornerRadius::ZERO, theme.border);
+    ui.add_space(3.0);
+}
+
+pub fn divider(ui: &mut Ui, theme: MonoTheme) {
+    inset_divider(ui, theme, 0.0);
 }
 
 pub fn pill_button(ui: &mut Ui, theme: MonoTheme, label: &str, destructive: bool, enabled: bool) -> Response {
@@ -204,6 +216,91 @@ pub fn segmented_tabs(ui: &mut Ui, theme: MonoTheme, labels: &[&str], selected: 
             });
         });
     changed
+}
+
+pub fn choice_tabs(ui: &mut Ui, theme: MonoTheme, labels: &[&str], selected: &mut usize) -> bool {
+    let mut changed = false;
+    Frame::NONE
+        .fill(theme.tile_bg)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(13))
+        .inner_margin(Margin::same(2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (idx, label) in labels.iter().enumerate() {
+                    let active = *selected == idx;
+                    let fill = if active { theme.card } else { Color32::TRANSPARENT };
+                    let stroke = if active { Stroke::new(0.5, theme.border) } else { Stroke::NONE };
+                    let text = if active {
+                        RichText::new(*label).size(12.0).strong().color(theme.text)
+                    } else {
+                        RichText::new(*label).size(12.0).color(theme.muted)
+                    };
+                    let btn = egui::Button::new(text)
+                        .fill(fill)
+                        .stroke(stroke)
+                        .corner_radius(CornerRadius::same(11))
+                        .min_size(Vec2::new(0.0, 22.0));
+                    if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        *selected = idx;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
+}
+
+pub fn selectable_row(
+    ui: &mut Ui,
+    theme: MonoTheme,
+    icon: Option<IconKind>,
+    title: &str,
+    subtitle: Option<&str>,
+    selected: bool,
+    right_chevron: bool,
+) -> bool {
+    let min_h = if subtitle.is_some() { 42.0 } else { 34.0 };
+    let desired = Vec2::new(ui.available_width(), min_h);
+    let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
+    resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(8), theme.hover);
+    }
+    let mut row_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(Vec2::new(2.0, 2.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    if let Some(kind) = icon {
+        icon_tile(&mut row_ui, theme, kind);
+        row_ui.add_space(10.0);
+    }
+    row_ui.vertical(|ui| {
+        ui.label(RichText::new(title).size(13.0).color(theme.text));
+        if let Some(sub) = subtitle {
+            ui.label(RichText::new(sub).size(11.5).color(theme.muted));
+        }
+    });
+    row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if selected {
+            check_circle(ui, theme);
+        } else if right_chevron {
+            let (chev_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+            draw_icon(ui.painter(), chev_rect, IconKind::Chevron, theme.muted);
+        }
+    });
+    resp.clicked()
+}
+
+pub fn keycap_badge(ui: &mut Ui, theme: MonoTheme, text: &str) {
+    Frame::NONE
+        .fill(theme.tile_bg)
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(Margin::symmetric(9, 4))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(12.0).color(theme.text));
+        });
 }
 
 pub fn progress_meter(ui: &mut Ui, theme: MonoTheme, fraction: f32, width: f32) {
