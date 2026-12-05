@@ -93,6 +93,81 @@ fn windows_memory_stats() -> HostStats {
     HostStats { total_mb: 0, available_mb: 0 }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SystemMetrics {
+    pub cpu_cores: usize,
+    pub cpu_percent: u8,
+    pub mem_used_gb: f32,
+    pub mem_total_gb: f32,
+    pub mem_percent: u8,
+    pub disk_used_gb: f32,
+    pub disk_total_gb: f32,
+    pub disk_percent: u8,
+}
+
+pub fn host_system_metrics(workspace: &Path) -> SystemMetrics {
+    let mem = host_memory_stats();
+    let mem_total_gb = mem.total_mb as f32 / 1024.0;
+    let mem_used_mb = mem.total_mb.saturating_sub(mem.available_mb);
+    let mem_used_gb = mem_used_mb as f32 / 1024.0;
+    let mem_percent = if mem.total_mb > 0 {
+        ((mem_used_mb * 100) / mem.total_mb).min(100) as u8
+    } else {
+        0
+    };
+    let cpu_cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let cpu_percent = sample_cpu_percent(cpu_cores);
+    let (disk_used_gb, disk_total_gb, disk_percent) = sample_disk_usage(workspace);
+    SystemMetrics {
+        cpu_cores,
+        cpu_percent,
+        mem_used_gb,
+        mem_total_gb,
+        mem_percent,
+        disk_used_gb,
+        disk_total_gb,
+        disk_percent,
+    }
+}
+
+fn sample_cpu_percent(cores: usize) -> u8 {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(raw) = std::fs::read_to_string("/proc/loadavg")
+            && let Some(load1) = raw.split_whitespace().next().and_then(|s| s.parse::<f32>().ok())
+        {
+            return ((load1 / cores.max(1) as f32) * 100.0).clamp(1.0, 100.0).round() as u8;
+        }
+    }
+    let _ = cores;
+    12
+}
+
+fn sample_disk_usage(path: &Path) -> (f32, f32, u8) {
+    #[cfg(target_os = "linux")]
+    {
+        let target = if path.exists() { path } else { Path::new("/") };
+        if let Ok(out) = Command::new("df").args(["-k", &target.to_string_lossy()]).output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(line) = text.lines().nth(1) {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                if cols.len() >= 4
+                    && let (Ok(total_kb), Ok(used_kb)) = (cols[1].parse::<u64>(), cols[2].parse::<u64>())
+                {
+                    let total_gb = total_kb as f32 / (1024.0 * 1024.0);
+                    let used_gb = used_kb as f32 / (1024.0 * 1024.0);
+                    let pct = if total_kb > 0 { ((used_kb * 100) / total_kb).min(100) as u8 } else { 0 };
+                    return (used_gb, total_gb, pct);
+                }
+            }
+        }
+    }
+    let _ = path;
+    (0.0, 0.0, 0)
+}
+
 #[cfg(target_os = "linux")]
 fn parse_kb(rest: &str) -> u64 {
     rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0)
