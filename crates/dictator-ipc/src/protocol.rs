@@ -9,6 +9,8 @@ pub enum IpcRequest {
     Status,
     StartAgent,
     StopAgent,
+    ToggleDictation,
+    ShowSection { section: String },
     SelectModel { provider: String, model: String },
 }
 

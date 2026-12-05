@@ -22,8 +22,14 @@ fn mcp_framer_handles_partial_chunks_and_scope() {
 #[tokio::test]
 async fn unix_ipc_roundtrip_sets_private_mode() {
     let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    let sock = std::env::temp_dir().join(format!("dictator-ipc-{ts}.sock"));
-    let endpoint = sock.to_string_lossy().into_owned();
+    #[cfg(unix)]
+    let endpoint = std::env::temp_dir()
+        .join(format!("dictator-ipc-{ts}.sock"))
+        .to_string_lossy()
+        .into_owned();
+    #[cfg(windows)]
+    let endpoint = format!(r"\\.\pipe\dictator-ipc-test-{ts}-{}", std::process::id());
+
     let handle = serve_ipc(&endpoint, |req| match req {
         IpcRequest::Ping => IpcResponse::Ok { message: "pong".into() },
         IpcRequest::Status => IpcResponse::State { running: true, provider: "ollama".into(), model: "qwen3".into(), requests_today: 3 },
@@ -33,6 +39,17 @@ async fn unix_ipc_roundtrip_sets_private_mode() {
     .unwrap();
     let res = send_ipc(&endpoint, &IpcRequest::Ping).await.unwrap();
     assert_eq!(res, IpcResponse::Ok { message: "pong".into() });
+    let status = send_ipc(&endpoint, &IpcRequest::Status).await.unwrap();
+    assert_eq!(
+        status,
+        IpcResponse::State {
+            running: true,
+            provider: "ollama".into(),
+            model: "qwen3".into(),
+            requests_today: 3
+        }
+    );
     handle.abort();
-    let _ = std::fs::remove_file(sock);
+    #[cfg(unix)]
+    let _ = std::fs::remove_file(&endpoint);
 }
