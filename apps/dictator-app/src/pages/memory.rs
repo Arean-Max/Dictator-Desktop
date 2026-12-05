@@ -1,3 +1,4 @@
+use dictator_core::UiLanguage;
 use dictator_sandbox::MemoryKind;
 use eframe::egui::{self, Ui};
 
@@ -7,8 +8,8 @@ use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
 use crate::widgets::{
-    caption, card_frame, choice_tabs, inset_divider, note, page_header, pill_button,
-    primary_pill_button, setting_row,
+    caption, card, choice_tabs, inset_divider, mono_switch, note, page_header, pill_button,
+    primary_pill_button, segmented_tabs, setting_row,
 };
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -18,11 +19,98 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         theme,
         Section::Memory.icon(),
         tr(lang, "Память", "Memory"),
-        tr(lang, "Встроенная база SQLite для фактов без Java и Python-демонов", "Embedded SQLite memory with zero JVM or Python background services"),
+        tr(lang, "Что агент знает о вас из каждого диалога.", "What the agent knows about you across conversations."),
     );
 
-    caption(ui, theme, tr(lang, "Запомнить факт", "Remember New Fact"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Memory),
+            tr(lang, "Локальная SQLite-память", "Embedded Deep Memory"),
+            Some(tr(lang, "Встроенная FTS-база без Java и фоновых Python-демонов", "Zero JVM or Python overhead, instant encrypted SQLite index")),
+            |ui| {
+                mono_switch(ui, theme, &mut state.memory_deep_enabled, true);
+            },
+        );
+    });
+    note(
+        ui,
+        theme,
+        tr(lang, "Всё хранится локально на этом компьютере. Попросите агента запомнить или забыть факт в чате.", "Everything stays local on this machine."),
+    );
+
+    ui.add_space(10.0);
+    let saved_lbl = match lang {
+        UiLanguage::Ru => format!("Сохранённые · {}", state.memories.len()),
+        UiLanguage::En => format!("Saved · {}", state.memories.len()),
+    };
+    let learned_lbl = match lang {
+        UiLanguage::Ru => format!("Поиск · {}", state.memories.len()),
+        UiLanguage::En => format!("Lookup · {}", state.memories.len()),
+    };
+    segmented_tabs(ui, theme, &[&saved_lbl, &learned_lbl], &mut state.memory_tab);
+
+    if state.memory_tab == 1 {
+        draw_lookup_tab(ui, theme, state);
+    } else {
+        draw_saved_tab(ui, theme, state);
+    }
+
+    caption(ui, theme, "");
+    let empty = state.memories.is_empty();
+    card(ui, theme, |ui| {
+        setting_row(
+            ui,
+            theme,
+            None,
+            tr(lang, "Забыть всё", "Forget Everything"),
+            Some(tr(lang, "Удаляет все сохранённые факты и заметки из базы SQLite", "Removes all saved memories from local SQLite database")),
+            |ui| {
+                if pill_button(ui, theme, tr(lang, "Забыть всё", "Forget Everything"), true, !empty).clicked() {
+                    if let Some(store) = &state.memory_store {
+                        let _ = store.clear_memories();
+                    }
+                    state.reload_memories();
+                }
+            },
+        );
+    });
+}
+
+fn draw_saved_tab(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
+    if !state.memories.is_empty() {
+        caption(ui, theme, tr(lang, "Сохранённые факты", "Saved Memories"));
+        card(ui, theme, |ui| {
+            let mut to_forget = None;
+            for (idx, item) in state.memories.iter().enumerate() {
+                if idx > 0 {
+                    inset_divider(ui, theme, 36.0);
+                }
+                let sub = format!("{} · {}", item.kind.as_str(), item.source);
+                setting_row(ui, theme, Some(IconKind::Memory), &item.content, Some(&sub), |ui| {
+                    if pill_button(ui, theme, tr(lang, "Забыть", "Forget"), true, true).clicked() {
+                        to_forget = Some(item.id);
+                    }
+                });
+            }
+            if let Some(id) = to_forget {
+                if let Some(store) = &state.memory_store {
+                    let _ = store.forget_memory(id);
+                }
+                state.reload_memories();
+            }
+        });
+    }
+
+    let add_caption = if state.memories.is_empty() {
+        tr(lang, "Пока ничего не сохранено", "Nothing saved yet")
+    } else {
+        tr(lang, "Добавить", "Add")
+    };
+    caption(ui, theme, add_caption);
+    card(ui, theme, |ui| {
         let kinds = [
             MemoryKind::Profile,
             MemoryKind::Preference,
@@ -32,21 +120,27 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             MemoryKind::Fact,
         ];
         let mut kind_idx = kinds.iter().position(|k| *k == state.memory_kind).unwrap_or(5);
-        let kind_labels = ["Profile", "Pref", "Person", "Project", "Routine", "Fact"];
-        if choice_tabs(ui, theme, &kind_labels, &mut kind_idx) {
-            state.memory_kind = kinds[kind_idx];
-        }
-        ui.add_space(6.0);
+        let kind_labels = match lang {
+            UiLanguage::Ru => ["Профиль", "Предпочт.", "Человек", "Проект", "Рутина", "Факт"],
+            UiLanguage::En => ["Profile", "Pref", "Person", "Project", "Routine", "Fact"],
+        };
+        setting_row(ui, theme, None, tr(lang, "Категория", "Kind"), None, |ui| {
+            if choice_tabs(ui, theme, &kind_labels, &mut kind_idx) {
+                state.memory_kind = kinds[kind_idx];
+            }
+        });
+        inset_divider(ui, theme, 0.0);
+
         ui.horizontal(|ui| {
             let enter = ui
                 .add(
                     egui::TextEdit::singleline(&mut state.memory_input)
-                        .hint_text(tr(lang, "Напр.: Отвечать кратко и без воды", "e.g. Prefer concise terminal replies"))
-                        .desired_width(380.0),
+                        .hint_text(tr(lang, "Напр.: Отвечать кратко и на русском", "e.g. Prefer concise Russian replies"))
+                        .desired_width((ui.available_width() - 105.0).max(200.0)),
                 )
                 .lost_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (enter || primary_pill_button(ui, theme, tr(lang, "Сохранить", "Save"), !state.memory_input.trim().is_empty()).clicked())
+            if (enter || primary_pill_button(ui, theme, tr(lang, "Добавить", "Add"), !state.memory_input.trim().is_empty()).clicked())
                 && !state.memory_input.trim().is_empty()
             {
                 let content = state.memory_input.trim().to_string();
@@ -59,39 +153,33 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             }
         });
     });
+}
 
-    caption(ui, theme, tr(lang, "Сохранённые записи", "Stored Memories"));
-    card_frame(theme).show(ui, |ui| {
-        if state.memories.is_empty() {
-            note(ui, theme, tr(lang, "Пока ничего не сохранено.", "No memories stored yet."));
-            return;
-        }
-        let mut to_forget = None;
-        for (idx, item) in state.memories.iter().enumerate() {
-            if idx > 0 {
-                inset_divider(ui, theme, 36.0);
-            }
-            let sub = format!("{} · {}", item.kind.as_str(), item.source);
-            setting_row(ui, theme, Some(IconKind::Memory), &item.content, Some(&sub), |ui| {
-                if pill_button(ui, theme, tr(lang, "Забыть", "Forget"), true, true).clicked() {
-                    to_forget = Some(item.id);
-                }
-            });
-        }
-        if let Some(id) = to_forget {
-            if let Some(store) = &state.memory_store {
-                let _ = store.forget_memory(id);
-            }
-            state.reload_memories();
-        }
+fn draw_lookup_tab(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
+    caption(ui, theme, tr(lang, "Спросить у памяти", "Ask Your Memory"));
+    card(ui, theme, |ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut state.memory_query)
+                .hint_text(tr(lang, "Поиск по сохранённым фактам...", "Search stored facts..."))
+                .desired_width(ui.available_width()),
+        );
         inset_divider(ui, theme, 0.0);
-        ui.horizontal(|ui| {
-            if pill_button(ui, theme, tr(lang, "Очистить всё", "Forget Everything"), true, true).clicked() {
-                if let Some(store) = &state.memory_store {
-                    let _ = store.clear_memories();
+        let q = state.memory_query.trim().to_lowercase();
+        let hits: Vec<_> = state
+            .memories
+            .iter()
+            .filter(|m| q.is_empty() || m.content.to_lowercase().contains(&q) || m.kind.as_str().contains(&q))
+            .collect();
+        if hits.is_empty() {
+            note(ui, theme, tr(lang, "Совпадений не найдено.", "No matching memories found."));
+        } else {
+            for (idx, item) in hits.into_iter().enumerate() {
+                if idx > 0 {
+                    inset_divider(ui, theme, 36.0);
                 }
-                state.reload_memories();
+                setting_row(ui, theme, Some(IconKind::Memory), &item.content, Some(item.kind.as_str()), |_| {});
             }
-        });
+        }
     });
 }

@@ -7,8 +7,8 @@ use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
 use crate::widgets::{
-    caption, card_frame, choice_tabs, inset_divider, mono_switch, note, page_header, pill_button,
-    progress_meter, segmented_tabs, setting_row,
+    bold_text, caption, card, choice_tabs, inset_divider, mono_switch, note, page_header,
+    pill_button, progress_meter, reg_text, segmented_tabs, setting_row,
 };
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -39,7 +39,7 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let m = state.sys_metrics.clone();
 
     caption(ui, theme, tr(lang, "Использование", "Usage"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         metric_row(
             ui,
             theme,
@@ -82,6 +82,7 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             Frame::NONE
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
@@ -116,7 +117,7 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     se: 11,
                 };
                 Frame::NONE
-                    .fill(Color32::from_rgb(12, 12, 14))
+                    .fill(Color32::from_rgb(13, 13, 14))
                     .corner_radius(term_radius)
                     .inner_margin(Margin::symmetric(14, 12))
                     .show(ui, |ui| {
@@ -140,20 +141,11 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                                         .text_color(Color32::WHITE)
                                         .frame(Frame::NONE)
                                         .font(egui::FontId::monospace(12.0))
-                                        .desired_width(ui.available_width() - 36.0),
+                                        .desired_width(ui.available_width() - 8.0),
                                 )
                                 .lost_focus()
                                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            let run_btn = ui
-                                .add_enabled(
-                                    !state.sandbox_running,
-                                    egui::Button::new(RichText::new(">").monospace().size(12.0).color(Color32::WHITE))
-                                        .fill(Color32::from_rgb(38, 38, 42))
-                                        .stroke(Stroke::NONE)
-                                        .corner_radius(CornerRadius::same(6)),
-                                )
-                                .on_hover_cursor(CursorIcon::PointingHand);
-                            if (enter || run_btn.clicked()) && !state.sandbox_running {
+                            if enter && !state.sandbox_running {
                                 state.run_sandbox_command();
                             }
                         });
@@ -164,7 +156,7 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
 fn metric_row(ui: &mut Ui, theme: MonoTheme, icon: IconKind, label: &str, sub: &str, pct: u8) {
     setting_row(ui, theme, Some(icon), label, Some(sub), |ui| {
-        ui.label(RichText::new(format!("{pct}%")).size(12.5).color(theme.text));
+        ui.label(reg_text(&format!("{pct}%"), 12.5, theme.text));
         ui.add_space(10.0);
         progress_meter(ui, theme, pct as f32 / 100.0, 125.0);
     });
@@ -172,8 +164,28 @@ fn metric_row(ui: &mut Ui, theme: MonoTheme, icon: IconKind, label: &str, sub: &
 
 fn draw_workspace(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
+    caption(ui, theme, tr(lang, "Рабочий стол агента", "Agent Desktop"));
+    card(ui, theme, |ui| {
+        ui.horizontal(|ui| {
+            let (thumb_rect, resp) = ui.allocate_exact_size(egui::Vec2::new(208.0, 124.0), egui::Sense::click());
+            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+            ui.painter().rect_filled(thumb_rect, CornerRadius::same(8), Color32::from_rgb(13, 13, 14));
+            let inner = egui::Rect::from_center_size(thumb_rect.center(), egui::Vec2::splat(30.0));
+            crate::icons::draw_icon(ui.painter(), inner, IconKind::Computer, Color32::from_white_alpha(128));
+            ui.add_space(14.0);
+            ui.vertical(|ui| {
+                ui.add_space(26.0);
+                ui.label(bold_text(tr(lang, "Рабочий стол песочницы", "The agent's sandbox workspace"), 14.0, theme.text));
+                ui.label(reg_text(tr(lang, "Наблюдайте за рабочей директорией ~/work и запускайте команды", "Inspect ~/work files and execute isolated sandbox tasks"), 11.5, theme.muted));
+            });
+            if resp.clicked() {
+                state.computer_tab = 0;
+            }
+        });
+    });
+
     caption(ui, theme, tr(lang, "Изоляция и сеть", "Isolation & Network"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         let backend_note = format!("Driver: {:?}", state.backend);
         let modes = [
             SandboxMode::Auto,
@@ -211,7 +223,7 @@ fn draw_workspace(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 
     caption(ui, theme, tr(lang, "Рабочая папка ~/work", "Workspace Folder"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(state.paths.data_dir.display().to_string()).size(11.5).color(theme.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

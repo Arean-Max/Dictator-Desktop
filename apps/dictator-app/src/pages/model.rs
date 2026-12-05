@@ -9,7 +9,7 @@ use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
 use crate::widgets::{
-    caption, card_frame, choice_tabs, inset_divider, mono_switch, nav_row, note, page_header,
+    caption, card, choice_tabs, inset_divider, mono_switch, nav_row, note, page_header,
     pill_button, primary_pill_button, selectable_row, setting_row,
 };
 
@@ -48,7 +48,7 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     caption(ui, theme, tr(lang, "Аккаунты ИИ", "AI Accounts"));
     let featured = ["ollama", "hf-local", "anthropic", "openai"];
 
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         for id in &featured {
             if let Some(p) = state.providers.iter().find(|p| p.id == *id).cloned() {
                 provider_row(ui, theme, state, &p);
@@ -168,7 +168,7 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .map(|p| p.1.clone())
         .unwrap_or_default();
 
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         let chosen = if state.config.model.is_empty() {
             tr(lang, "Лучшая доступная", "Best available")
         } else {
@@ -242,7 +242,7 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 fn draw_behavior_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
     caption(ui, theme, tr(lang, "Поведение", "Behavior"));
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         setting_row(
             ui,
             theme,
@@ -315,7 +315,7 @@ fn draw_cloud_key_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     }
     let key_name = AppState::secret_name_for_provider(&state.config.provider);
     let has_key = state.read_vault_secret(key_name).is_some();
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         setting_row(
             ui,
             theme,
@@ -336,7 +336,7 @@ fn draw_cloud_key_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 egui::TextEdit::singleline(&mut *state.api_key_input)
                     .password(true)
                     .hint_text(tr(lang, "Вставьте API-ключ", "Paste API key"))
-                    .desired_width(260.0),
+                    .desired_width((ui.available_width() - 120.0).max(200.0)),
             );
             if primary_pill_button(ui, theme, tr(lang, "Сохранить", "Save"), !state.api_key_input.trim().is_empty()).clicked() {
                 let res = {
@@ -357,7 +357,7 @@ fn draw_cloud_key_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 fn draw_hf_hub(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
     caption(ui, theme, "Hugging Face Hub (GGUF)");
-    card_frame(theme).show(ui, |ui| {
+    card(ui, theme, |ui| {
         for preset in curated_presets() {
             let sub = format!("{}  |  ~{} MB RAM", preset.repo_id, preset.min_ram_mb);
             let busy = state.hf_download.is_some();
