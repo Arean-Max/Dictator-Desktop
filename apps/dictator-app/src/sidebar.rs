@@ -12,7 +12,7 @@ use crate::theme::MonoTheme;
 
 pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let w = LayoutMetrics::SIDEBAR_WIDTH;
-    egui::Panel::left("dictator_sidebar")
+    let resp = egui::Panel::left("dictator_sidebar")
         .default_size(w)
         .min_size(w)
         .max_size(w)
@@ -20,7 +20,7 @@ pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .frame(
             Frame::NONE
                 .fill(theme.sidebar_bg)
-                .stroke(Stroke::new(1.0, theme.border))
+                .stroke(Stroke::NONE)
                 .inner_margin(Margin::symmetric(10, 12)),
         )
         .show(ui, |ui| {
@@ -39,6 +39,14 @@ pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.add_space(6.0);
             draw_status_trigger(ui, theme, state);
         });
+    let panel_rect = resp.response.rect;
+    ui.painter().line_segment(
+        [
+            egui::pos2(panel_rect.right() - 0.5, panel_rect.top()),
+            egui::pos2(panel_rect.right() - 0.5, panel_rect.bottom()),
+        ],
+        Stroke::new(1.0, theme.border),
+    );
 }
 
 fn draw_search_bar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -46,32 +54,57 @@ fn draw_search_bar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     Frame::NONE
         .fill(theme.tile_bg)
         .corner_radius(CornerRadius::same(9))
-        .inner_margin(Margin::symmetric(9, 5))
+        .inner_margin(Margin::symmetric(10, 4))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_height(20.0);
-                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-                draw_icon(ui.painter(), icon_rect, IconKind::Search, theme.muted);
-                ui.add_space(4.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.search_query)
-                        .hint_text(tr(lang, "Поиск", "Search"))
-                        .frame(Frame::NONE)
-                        .desired_width(ui.available_width() - 20.0),
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
+            let mut row_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            let show_clear = !state.search_query.is_empty();
+            let edit_w = if show_clear {
+                (rect.width() - 22.0).max(40.0)
+            } else {
+                rect.width()
+            };
+            let edit_resp = row_ui.add(
+                egui::TextEdit::singleline(&mut state.search_query)
+                    .frame(Frame::NONE)
+                    .desired_width(edit_w),
+            );
+            if !edit_resp.has_focus() && state.search_query.is_empty() {
+                let placeholder = tr(lang, "Поиск", "Search");
+                let text_galley = ui.painter().layout_no_wrap(
+                    placeholder.to_string(),
+                    egui::FontId::proportional(12.5),
+                    theme.muted,
                 );
-                if !state.search_query.is_empty()
-                    && ui
-                        .add(
-                            egui::Button::new(RichText::new("x").size(12.0).color(theme.muted))
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::NONE),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                {
-                    state.search_query.clear();
-                }
-            });
+                let total_w = 14.0 + 5.0 + text_galley.size().x;
+                let start_x = rect.center().x - total_w * 0.5;
+                let icon_rect = Rect::from_min_size(
+                    egui::pos2(start_x, rect.center().y - 6.5),
+                    Vec2::splat(13.0),
+                );
+                draw_icon(ui.painter(), icon_rect, IconKind::Search, theme.muted);
+                ui.painter().galley(
+                    egui::pos2(start_x + 19.0, rect.center().y - text_galley.size().y * 0.5),
+                    text_galley,
+                    theme.muted,
+                );
+            }
+            if show_clear
+                && row_ui
+                    .add(
+                        egui::Button::new(RichText::new("x").size(12.0).color(theme.muted))
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+            {
+                state.search_query.clear();
+            }
         });
 }
 
@@ -134,7 +167,7 @@ fn sidebar_row(
     badge: Option<(&'static str, Color32)>,
 ) -> bool {
     let lang = state.config.language;
-    let desired = Vec2::new(ui.available_width(), 34.0);
+    let desired = Vec2::new(ui.available_width(), 32.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     let fill = if active {
@@ -144,21 +177,21 @@ fn sidebar_row(
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
 
     let fg = if active { theme.active_fg } else { theme.text };
     let mut row_ui = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(rect.shrink2(Vec2::new(9.0, 4.0)))
+            .max_rect(rect.shrink2(Vec2::new(8.0, 3.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     let (icon_rect, _) = row_ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
     if active {
-        let inner = Rect::from_center_size(icon_rect.center(), Vec2::splat(16.0));
+        let inner = Rect::from_center_size(icon_rect.center(), Vec2::splat(15.0));
         draw_icon(row_ui.painter(), inner, sec.icon(), theme.active_fg);
     } else {
         row_ui.painter().rect_filled(icon_rect, CornerRadius::same(6), theme.active_bg);
-        let inner = Rect::from_center_size(icon_rect.center(), Vec2::splat(14.0));
+        let inner = Rect::from_center_size(icon_rect.center(), Vec2::splat(13.0));
         draw_icon(row_ui.painter(), inner, sec.icon(), theme.active_fg);
     }
     row_ui.add_space(9.0);
