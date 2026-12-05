@@ -10,6 +10,8 @@ use crate::section::{search_sections, Section};
 use crate::state::AppState;
 use crate::theme::MonoTheme;
 
+use crate::widgets::bold_text;
+
 pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let w = LayoutMetrics::SIDEBAR_WIDTH;
     let resp = egui::Panel::left("dictator_sidebar")
@@ -137,7 +139,7 @@ fn draw_grouped_sections(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.label(RichText::new(tr(lang, ru, en)).size(11.5).strong().color(theme.muted));
+                ui.label(bold_text(tr(lang, ru, en), 11.5, theme.muted));
             });
             ui.add_space(4.0);
         }
@@ -195,11 +197,15 @@ fn sidebar_row(
         draw_icon(row_ui.painter(), inner, sec.icon(), theme.active_fg);
     }
     row_ui.add_space(9.0);
-    row_ui.label(RichText::new(sec.title(lang)).size(13.0).color(fg));
+    if active {
+        row_ui.label(bold_text(sec.title(lang), 13.0, fg));
+    } else {
+        row_ui.label(RichText::new(sec.title(lang)).size(13.0).color(fg));
+    }
     if let Some((tag, color)) = badge {
         row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let badge_fg = if active { fg } else { color };
-            ui.label(RichText::new(tag).size(10.5).strong().color(badge_fg));
+            ui.label(bold_text(tag, 10.5, badge_fg));
         });
     }
     resp.clicked()
@@ -253,7 +259,7 @@ fn draw_status_trigger(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         egui::pos2(rect.left() + 24.0, rect.top() + 18.0),
         Align2::LEFT_CENTER,
         title,
-        egui::FontId::proportional(12.5),
+        egui::FontId::new(12.5, egui::FontFamily::Name("bold".into())),
         theme.text,
     );
     ui.painter().text(

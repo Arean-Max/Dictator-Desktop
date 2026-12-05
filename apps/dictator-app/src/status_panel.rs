@@ -1,15 +1,16 @@
 use dictator_core::{LayoutMetrics, ThemeMode};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, Frame, Margin, RichText, Sense, Stroke, Ui,
-    Vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, FontFamily, Frame, Margin, Rect, Sense,
+    Stroke, Ui, Vec2,
 };
 
 use crate::dot_scope_view::paint_dot_scope;
+use crate::icons::{draw_icon, IconKind};
 use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::divider;
+use crate::widgets::{bold_text, divider, reg_text};
 
 pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppState) {
     if !state.status_panel_open {
@@ -23,17 +24,29 @@ pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppS
     let screen = ctx.content_rect();
     let pos = egui::pos2(
         screen.left() + 14.0,
-        (screen.bottom() - 405.0).max(screen.top() + 16.0),
+        (screen.bottom() - 418.0).max(screen.top() + 16.0),
     );
+    let surface = if theme.dark {
+        Color32::from_rgb(28, 28, 30)
+    } else {
+        Color32::WHITE
+    };
 
-    egui::Area::new(egui::Id::unique("dictator_status_panel"))
+    let area_resp = egui::Area::new(egui::Id::unique("dictator_status_panel"))
         .fixed_pos(pos)
         .order(egui::Order::Foreground)
+        .fade_in(false)
         .show(ctx, |ui| {
             Frame::NONE
-                .fill(theme.card)
+                .fill(surface)
                 .stroke(Stroke::new(1.0, theme.border))
                 .corner_radius(CornerRadius::same(16))
+                .shadow(egui::Shadow {
+                    offset: [0, 8],
+                    blur: 24,
+                    spread: 2,
+                    color: Color32::from_black_alpha(if theme.dark { 110 } else { 32 }),
+                })
                 .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
                     ui.set_width(292.0);
@@ -46,6 +59,7 @@ pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppS
                     draw_action_rows(ctx, ui, theme, state);
                 });
         });
+    ctx.move_to_top(area_resp.response.layer_id);
 }
 
 fn draw_panel_header(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -53,19 +67,19 @@ fn draw_panel_header(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     ui.horizontal(|ui| {
         crate::icons::paint_neural_orb(ui, theme, state.anim_start.elapsed().as_secs_f32(), state.agent_running);
         ui.vertical(|ui| {
-            ui.add_space(10.0);
-            ui.label(RichText::new("Dictator").size(16.0).strong().color(theme.text));
+            ui.add_space(14.0);
+            ui.label(bold_text("Dictator", 16.0, theme.text));
             let proxy_note = if state.agent_running && state.proxy_port > 0 {
-                format!("{}  |  127.0.0.1:{}", tr(lang, "Работает", "Running"), state.proxy_port)
+                format!("{} · 127.0.0.1:{}", tr(lang, "Работает", "Running"), state.proxy_port)
             } else {
                 tr(lang, "Остановлен", "Stopped").into()
             };
-            ui.label(RichText::new(proxy_note).size(11.5).color(theme.muted));
+            ui.label(reg_text(&proxy_note, 11.5, theme.muted));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
             if ui
                 .add(
-                    egui::Button::new(RichText::new("x").size(13.0).color(theme.muted))
+                    egui::Button::new(reg_text("x", 13.0, theme.muted))
                         .fill(Color32::TRANSPARENT)
                         .stroke(Stroke::NONE),
                 )
@@ -132,10 +146,10 @@ fn status_tile(ui: &mut Ui, theme: MonoTheme, label: &str, value: &str, dot: Col
     let size = Vec2::new(ui.available_width(), LayoutMetrics::STATUS_TILE_HEIGHT);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let fill = if resp.hovered() { theme.hover } else { theme.sidebar_bg };
-    ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
+    let fill = if resp.hovered() { theme.hover } else { theme.card };
+    ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
     ui.painter()
-        .rect_stroke(rect, CornerRadius::same(9), Stroke::new(1.0, theme.border), egui::StrokeKind::Inside);
+        .rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, theme.border), egui::StrokeKind::Inside);
     ui.painter().circle_filled(egui::pos2(rect.left() + 12.0, rect.top() + 15.0), 3.5, dot);
     ui.painter().text(
         egui::pos2(rect.left() + 21.0, rect.top() + 15.0),
@@ -148,7 +162,7 @@ fn status_tile(ui: &mut Ui, theme: MonoTheme, label: &str, value: &str, dot: Col
         egui::pos2(rect.left() + 10.0, rect.bottom() - 16.0),
         Align2::LEFT_CENTER,
         truncate_val(value, 18),
-        egui::FontId::proportional(12.5),
+        egui::FontId::new(12.5, FontFamily::Name("bold".into())),
         theme.text,
     );
     resp.clicked()
@@ -156,16 +170,16 @@ fn status_tile(ui: &mut Ui, theme: MonoTheme, label: &str, value: &str, dot: Col
 
 fn draw_action_rows(ctx: &egui::Context, ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
-    if panel_row(ui, theme, tr(lang, "Открыть ассистента", "Open Assistant"), false) {
+    if panel_row(ui, theme, IconKind::Chat, tr(lang, "Открыть ассистента", "Open Assistant"), false) {
         state.section = Section::Chat;
         state.status_panel_open = false;
     }
-    if panel_row(ui, theme, tr(lang, "Модели Hugging Face", "Hugging Face Hub"), false) {
+    if panel_row(ui, theme, IconKind::HuggingFace, tr(lang, "Модели Hugging Face", "Hugging Face Hub"), false) {
         state.model_show_add = true;
         state.section = Section::Model;
         state.status_panel_open = false;
     }
-    if panel_row(ui, theme, tr(lang, "Приватность и Lockdown", "Privacy & Lockdown"), false) {
+    if panel_row(ui, theme, IconKind::Privacy, tr(lang, "Приватность и Lockdown", "Privacy & Lockdown"), false) {
         state.section = Section::Privacy;
         state.status_panel_open = false;
     }
@@ -177,14 +191,14 @@ fn draw_action_rows(ctx: &egui::Context, ui: &mut Ui, theme: MonoTheme, state: &
         (dictator_core::UiLanguage::En, ThemeMode::Dark) => "Theme: Dark",
         (dictator_core::UiLanguage::En, ThemeMode::System) => "Theme: System",
     };
-    if panel_row(ui, theme, theme_label, false) {
+    if panel_row(ui, theme, IconKind::Theme, theme_label, false) {
         state.config.theme = match state.config.theme {
             ThemeMode::Light => ThemeMode::Dark,
             ThemeMode::Dark => ThemeMode::System,
             ThemeMode::System => ThemeMode::Light,
         };
     }
-    if panel_row(ui, theme, tr(lang, "Выйти из Dictator", "Quit Dictator"), true) {
+    if panel_row(ui, theme, IconKind::Power, tr(lang, "Выйти из Dictator", "Quit Dictator"), true) {
         state.hide_to_tray = true;
         state.stop_telegram_bot();
         state.llama_server.lock().unwrap_or_else(|e| e.into_inner()).stop();
@@ -192,7 +206,7 @@ fn draw_action_rows(ctx: &egui::Context, ui: &mut Ui, theme: MonoTheme, state: &
     }
 }
 
-fn panel_row(ui: &mut Ui, theme: MonoTheme, title: &str, destructive: bool) -> bool {
+fn panel_row(ui: &mut Ui, theme: MonoTheme, icon: IconKind, title: &str, destructive: bool) -> bool {
     let size = Vec2::new(ui.available_width(), LayoutMetrics::STATUS_ROW_HEIGHT);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -200,8 +214,10 @@ fn panel_row(ui: &mut Ui, theme: MonoTheme, title: &str, destructive: bool) -> b
         ui.painter().rect_filled(rect, CornerRadius::same(7), theme.hover);
     }
     let color = if destructive { theme.danger } else { theme.text };
+    let icon_rect = Rect::from_center_size(egui::pos2(rect.left() + 16.0, rect.center().y), Vec2::splat(14.0));
+    draw_icon(ui.painter(), icon_rect, icon, color);
     ui.painter().text(
-        egui::pos2(rect.left() + 10.0, rect.center().y),
+        egui::pos2(rect.left() + 30.0, rect.center().y),
         Align2::LEFT_CENTER,
         title,
         egui::FontId::proportional(12.5),
