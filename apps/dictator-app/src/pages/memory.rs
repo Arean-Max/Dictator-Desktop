@@ -1,11 +1,15 @@
 use dictator_sandbox::MemoryKind;
 use eframe::egui::{self, Ui};
 
+use crate::icons::IconKind;
 use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, divider, note, page_header, pill_button, primary_pill_button, setting_row};
+use crate::widgets::{
+    caption, card_frame, choice_tabs, inset_divider, note, page_header, pill_button,
+    primary_pill_button, setting_row,
+};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -19,25 +23,19 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
     caption(ui, theme, tr(lang, "Запомнить факт", "Remember New Fact"));
     card_frame(theme).show(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for kind in [
-                MemoryKind::Profile,
-                MemoryKind::Preference,
-                MemoryKind::Person,
-                MemoryKind::Project,
-                MemoryKind::Routine,
-                MemoryKind::Fact,
-            ] {
-                let tag = if state.memory_kind == kind {
-                    format!("[{}]", kind.as_str())
-                } else {
-                    kind.as_str().into()
-                };
-                if pill_button(ui, theme, &tag, false, true).clicked() {
-                    state.memory_kind = kind;
-                }
-            }
-        });
+        let kinds = [
+            MemoryKind::Profile,
+            MemoryKind::Preference,
+            MemoryKind::Person,
+            MemoryKind::Project,
+            MemoryKind::Routine,
+            MemoryKind::Fact,
+        ];
+        let mut kind_idx = kinds.iter().position(|k| *k == state.memory_kind).unwrap_or(5);
+        let kind_labels = ["Profile", "Pref", "Person", "Project", "Routine", "Fact"];
+        if choice_tabs(ui, theme, &kind_labels, &mut kind_idx) {
+            state.memory_kind = kinds[kind_idx];
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let enter = ui
@@ -71,10 +69,10 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         let mut to_forget = None;
         for (idx, item) in state.memories.iter().enumerate() {
             if idx > 0 {
-                divider(ui, theme);
+                inset_divider(ui, theme, 36.0);
             }
-            let sub = format!("{}  |  {}", item.kind.as_str(), item.source);
-            setting_row(ui, theme, None, &item.content, Some(&sub), |ui| {
+            let sub = format!("{} · {}", item.kind.as_str(), item.source);
+            setting_row(ui, theme, Some(IconKind::Memory), &item.content, Some(&sub), |ui| {
                 if pill_button(ui, theme, tr(lang, "Забыть", "Forget"), true, true).clicked() {
                     to_forget = Some(item.id);
                 }
@@ -86,9 +84,9 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             }
             state.reload_memories();
         }
-        divider(ui, theme);
+        inset_divider(ui, theme, 0.0);
         ui.horizontal(|ui| {
-            if pill_button(ui, theme, tr(lang, "Очистить всю память", "Clear All Memories"), true, true).clicked() {
+            if pill_button(ui, theme, tr(lang, "Очистить всё", "Forget Everything"), true, true).clicked() {
                 if let Some(store) = &state.memory_store {
                     let _ = store.clear_memories();
                 }
