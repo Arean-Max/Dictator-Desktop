@@ -24,3 +24,13 @@ jobs:
         run: cargo test --workspace
       - name: Build release binaries
         run: cargo build --release --workspace
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dictator-${{ matrix.os }}
+          path: |
+            target/release/dictator-desktop
+            target/release/dictator
+            target/release/dictator-desktop.exe
+            target/release/dictator.exe
+          if-no-files-found: ignore
