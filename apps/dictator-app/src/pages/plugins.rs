@@ -1,12 +1,15 @@
 use dictator_guard::ssrf::is_local_ai_endpoint;
-use eframe::egui::{self, Ui};
+use eframe::egui::{self, CornerRadius, Frame, Margin, Sense, Stroke, Ui, Vec2};
 
-use crate::icons::IconKind;
+use crate::icons::{draw_icon, IconKind};
 use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::{AppState, CustomMcpServer};
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, divider, mono_switch, note, page_header, pill_button, primary_pill_button, segmented_tabs, setting_row};
+use crate::widgets::{
+    caption, card_frame, inset_divider, mono_switch, note, page_header, pill_button,
+    primary_pill_button, segmented_tabs, setting_row,
+};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -15,7 +18,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         theme,
         Section::Plugins.icon(),
         tr(lang, "Плагины", "Plugins"),
-        tr(lang, "Новые возможности агента. Подключайте локальные инструменты и MCP.", "Agent capabilities, local services, and MCP endpoints."),
+        tr(lang, "Новые возможности агента. Или попросите его что-то подключить в Telegram.", "Agent capabilities, local services, and MCP endpoints."),
     );
 
     let apps_n = state.plugins.iter().filter(|p| p.kind == "App").count();
@@ -38,14 +41,35 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let tab_refs: [&str; 4] = [&tabs[0], &tabs[1], &tabs[2], &tabs[3]];
     segmented_tabs(ui, theme, &tab_refs, &mut state.plugins_tab);
 
+    ui.add_space(10.0);
+    Frame::NONE
+        .fill(theme.card)
+        .stroke(Stroke::new(1.0, theme.border))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                draw_icon(ui.painter(), icon_rect, IconKind::Search, theme.muted);
+                ui.add_space(6.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.plugins_query)
+                        .hint_text(tr(lang, "Поиск приложений, сервисов и дополнений", "Search apps, services, and add-ons"))
+                        .frame(Frame::NONE)
+                        .desired_width(ui.available_width() - 8.0),
+                );
+            });
+        });
+
     let filter = match state.plugins_tab {
         1 => Some("App"),
         2 => Some("Service"),
         3 => Some("Add-on"),
         _ => None,
     };
+    let q = state.plugins_query.trim().to_lowercase();
 
-    caption(ui, theme, tr(lang, "Встроенные модули", "Built-in Capabilities"));
+    caption(ui, theme, tr(lang, "На этом компьютере", "On This Computer"));
     card_frame(theme).show(ui, |ui| {
         let mut count = 0usize;
         let mut plugin_dirty = false;
@@ -55,13 +79,19 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             {
                 continue;
             }
+            if !q.is_empty()
+                && !plugin.title.to_lowercase().contains(&q)
+                && !plugin.summary.to_lowercase().contains(&q)
+            {
+                continue;
+            }
             if count > 0 {
-                divider(ui, theme);
+                inset_divider(ui, theme, 36.0);
             }
             count += 1;
             let icon = match plugin.id {
                 "terminal" => IconKind::Terminal,
-                "hf-hub" => IconKind::Model,
+                "hf-hub" => IconKind::HuggingFace,
                 "whisper-local" => IconKind::Dictation,
                 "telegram-bot" => IconKind::Telegram,
                 "sqlite-memory" => IconKind::Memory,
@@ -73,24 +103,27 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             });
         }
+        if count == 0 {
+            note(ui, theme, tr(lang, "Ничего не найдено.", "No matching plugins."));
+        }
         if plugin_dirty {
             state.save_plugin_flags();
         }
     });
 
-    caption(ui, theme, tr(lang, "Подключения", "Connections"));
+    caption(ui, theme, tr(lang, "Онлайн-приложения", "Connected Runtimes"));
     card_frame(theme).show(ui, |ui| {
         let hf_ready = state.local_models.iter().any(|m| !m.is_speech);
         let tg_ready = state.bot_running || state.telegram.owner.is_some();
         setting_row(
             ui,
             theme,
-            Some(IconKind::Model),
+            Some(IconKind::HuggingFace),
             "Hugging Face Hub",
             Some(tr(lang, "Каталог и скачивание квантованных моделей GGUF", "Browse and verify GGUF weights locally")),
             |ui| {
                 if hf_ready {
-                    if pill_button(ui, theme, tr(lang, "✓ Подключено", "✓ Ready"), false, true).clicked() {
+                    if pill_button(ui, theme, tr(lang, "✓ Подключено", "✓ Connected"), false, true).clicked() {
                         state.section = Section::Model;
                     }
                 } else if primary_pill_button(ui, theme, tr(lang, "Подключить", "Connect"), true).clicked() {
@@ -99,7 +132,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             },
         );
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         setting_row(
             ui,
@@ -155,7 +188,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             }
         });
-        divider(ui, theme);
+        inset_divider(ui, theme, 0.0);
 
         if state.mcp_servers.is_empty() {
             note(ui, theme, tr(lang, "Сторонние MCP-серверы не добавлены. Stdio MCP доступен через `dictator mcp`.", "No custom MCP servers added. Built-in stdio MCP runs via `dictator mcp`."));
@@ -164,7 +197,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             let mut dirty = false;
             for (idx, srv) in state.mcp_servers.iter_mut().enumerate() {
                 if idx > 0 {
-                    divider(ui, theme);
+                    inset_divider(ui, theme, 0.0);
                 }
                 setting_row(ui, theme, None, &srv.name, Some(&srv.url), |ui| {
                     if pill_button(ui, theme, tr(lang, "Удалить", "Remove"), true, true).clicked() {

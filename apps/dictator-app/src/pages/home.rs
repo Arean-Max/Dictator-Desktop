@@ -6,7 +6,7 @@ use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, divider, mono_switch, nav_row, note, pill_button, segmented_tabs, setting_row};
+use crate::widgets::{caption, card_frame, choice_tabs, inset_divider, mono_switch, nav_row, note, pill_button, setting_row};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -25,7 +25,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             "{} {:?} ({net}). {}",
             tr(lang, "Агент работает в изолированной песочнице", "The agent runs in its own sandbox:"),
             state.backend,
-            tr(lang, "Ключи шифруются локально.", "Secrets stay encrypted locally.")
+            tr(lang, "Ключи шифруются локально в SecretVault.", "Secrets stay encrypted locally.")
         ),
     );
 
@@ -41,23 +41,23 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         if nav_row(ui, theme, IconKind::Telegram, "Telegram", &tg_val) {
             state.section = Section::Telegram;
         }
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         let model_val = if state.config.model.is_empty() {
             state.current_provider().title
         } else {
             state.config.model.clone()
         };
-        if nav_row(ui, theme, IconKind::KeyChip, tr(lang, "Аккаунт ИИ", "AI Provider"), &model_val) {
+        if nav_row(ui, theme, IconKind::KeyChip, tr(lang, "Модель ИИ", "AI Account"), &model_val) {
             state.section = Section::Model;
         }
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         let req_val = state.usage.used_today().to_string();
-        if nav_row(ui, theme, IconKind::Activity, tr(lang, "Запросов сегодня", "Requests today"), &req_val) {
+        if nav_row(ui, theme, IconKind::Gauge, tr(lang, "Запросов сегодня", "Requests today"), &req_val) {
             state.section = Section::Model;
         }
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         let enabled_plugins = state.plugins.iter().filter(|p| p.enabled).count();
         let plug_val = match lang {
@@ -81,19 +81,19 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 mono_switch(ui, theme, &mut state.config.launch_at_login, true);
             },
         );
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         setting_row(
             ui,
             theme,
-            Some(IconKind::Tray),
+            Some(IconKind::Sun),
             tr(lang, "Работать в фоне при закрытии", "Keep running in background"),
             Some(tr(lang, "Закрытие окна не останавливает прокси и бота", "Closing the window keeps bot and proxy alive")),
             |ui| {
                 mono_switch(ui, theme, &mut state.config.tray_only_on_close, true);
             },
         );
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         let mut theme_idx = match state.config.theme {
             ThemeMode::Light => 0,
@@ -111,20 +111,20 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             tr(lang, "Тема и язык", "Appearance & Language"),
             Some(tr(lang, "Монохромное оформление и язык интерфейса", "Monochrome theme and interface locale")),
             |ui| {
-                if segmented_tabs(ui, theme, &["RU", "EN"], &mut lang_idx) {
-                    state.config.language = if lang_idx == 1 { UiLanguage::En } else { UiLanguage::Ru };
-                }
-                ui.add_space(6.0);
                 let labels = match lang {
                     UiLanguage::Ru => ["Светлая", "Тёмная", "Авто"],
                     UiLanguage::En => ["Light", "Dark", "Auto"],
                 };
-                if segmented_tabs(ui, theme, &labels, &mut theme_idx) {
+                if choice_tabs(ui, theme, &labels, &mut theme_idx) {
                     state.config.theme = match theme_idx {
                         0 => ThemeMode::Light,
                         1 => ThemeMode::Dark,
                         _ => ThemeMode::System,
                     };
+                }
+                ui.add_space(6.0);
+                if choice_tabs(ui, theme, &["RU", "EN"], &mut lang_idx) {
+                    state.config.language = if lang_idx == 1 { UiLanguage::En } else { UiLanguage::Ru };
                 }
             },
         );
@@ -138,9 +138,10 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         .fill(theme.hero_card)
         .stroke(Stroke::new(1.0, theme.border))
         .corner_radius(CornerRadius::same(18))
-        .inner_margin(Margin::symmetric(16, 14))
+        .inner_margin(Margin::symmetric(16, 16))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.set_min_height(90.0);
                 paint_neural_orb(ui, theme, elapsed, state.agent_running);
                 ui.add_space(12.0);
                 ui.vertical(|ui| {

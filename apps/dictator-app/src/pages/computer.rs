@@ -1,12 +1,15 @@
 use dictator_core::SandboxMode;
-use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Ui};
+use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Frame, Margin, RichText, Stroke, Ui};
 
 use crate::icons::IconKind;
 use crate::l10n::tr;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, divider, mono_switch, note, page_header, pill_button, primary_pill_button, progress_meter, segmented_tabs, setting_row};
+use crate::widgets::{
+    caption, card_frame, choice_tabs, inset_divider, mono_switch, note, page_header, pill_button,
+    progress_meter, segmented_tabs, setting_row,
+};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -15,12 +18,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         theme,
         Section::Computer.icon(),
         tr(lang, "Компьютер", "Computer"),
-        &format!(
-            "{} ({:?}). {}",
-            tr(lang, "Изолированная среда агента", "Isolated sandbox environment"),
-            state.backend,
-            tr(lang, "Наблюдайте, управляйте и запускайте команды.", "Inspect resources and run sandboxed commands.")
-        ),
+        tr(lang, "Изолированная среда агента. Наблюдайте, управляйте и запускайте команды.", "Isolated sandbox environment. Monitor, control, and manage tools."),
     );
 
     let tabs = match lang {
@@ -50,81 +48,118 @@ fn draw_overview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             &format!("{} {}", m.cpu_cores, tr(lang, "ядра", "cores")),
             m.cpu_percent,
         );
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         metric_row(
             ui,
             theme,
             IconKind::Model,
             tr(lang, "Память", "Memory"),
-            &format!("{:.1} {} {:.1} GB", m.mem_used_gb, tr(lang, "из", "of"), m.mem_total_gb),
+            &format!("{:.1} {} {:.1} ГБ", m.mem_used_gb, tr(lang, "из", "of"), m.mem_total_gb),
             m.mem_percent,
         );
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         metric_row(
             ui,
             theme,
             IconKind::Disk,
             tr(lang, "Диск", "Disk"),
-            &format!("{:.1} {} {:.1} GB", m.disk_used_gb, tr(lang, "из", "of"), m.disk_total_gb),
+            &format!("{:.1} {} {:.1} ГБ", m.disk_used_gb, tr(lang, "из", "of"), m.disk_total_gb),
             m.disk_percent,
         );
     });
+    note(
+        ui,
+        theme,
+        tr(lang, "Работает · обновляется каждые 2 секунды", "Running · refreshes every 2 seconds"),
+    );
 
-    caption(ui, theme, "");
-    card_frame(theme).show(ui, |ui| {
-        setting_row(
-            ui,
-            theme,
-            Some(IconKind::Terminal),
-            tr(lang, "Управлять", "Control"),
-            Some(tr(lang, "Терминал агента в ~/work (песочница)", "Agent sandbox terminal in ~/work")),
-            |ui| {
-                if pill_button(ui, theme, tr(lang, "Настройки песочницы", "Sandbox Config"), false, true).clicked() {
-                    state.computer_tab = 1;
-                }
-            },
-        );
-        ui.add_space(6.0);
-
-        Frame::NONE
-            .fill(Color32::from_rgb(12, 12, 14))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(12, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                for line in state.terminal_log.iter().rev().take(12).rev() {
-                    let color = if line.starts_with("~/work $") {
-                        Color32::WHITE
-                    } else if line.starts_with("err:") || line.starts_with("error:") {
-                        Color32::from_rgb(245, 92, 107)
-                    } else {
-                        Color32::from_rgb(160, 165, 172)
-                    };
-                    ui.label(RichText::new(line).monospace().size(12.0).color(color));
-                }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("~/work $").monospace().size(12.0).color(Color32::WHITE));
-                    let enter = ui
-                        .add(
-                            egui::TextEdit::singleline(&mut state.sandbox_cmd)
-                                .text_color(Color32::WHITE)
-                                .frame(Frame::NONE)
-                                .font(egui::FontId::monospace(12.0))
-                                .desired_width(ui.available_width() - 95.0),
-                        )
-                        .lost_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if (enter || primary_pill_button(ui, theme, tr(lang, "Выполнить", "Run"), !state.sandbox_running).clicked())
-                        && !state.sandbox_running
-                    {
-                        state.run_sandbox_command();
-                    }
+    ui.add_space(12.0);
+    Frame::NONE
+        .fill(theme.card)
+        .stroke(Stroke::new(1.0, theme.border))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::ZERO)
+        .show(ui, |ui| {
+            Frame::NONE
+                .inner_margin(Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    setting_row(
+                        ui,
+                        theme,
+                        Some(IconKind::Terminal),
+                        tr(lang, "Управлять", "Control"),
+                        Some(tr(lang, "Терминал агента в ~/work", "Agent terminal in ~/work")),
+                        |ui| {
+                            let caret = if state.terminal_expanded { "^" } else { "v" };
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new(caret).size(12.0).color(theme.muted))
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                state.terminal_expanded = !state.terminal_expanded;
+                            }
+                        },
+                    );
                 });
-            });
-    });
+
+            if state.terminal_expanded {
+                let term_radius = CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: 11,
+                    se: 11,
+                };
+                Frame::NONE
+                    .fill(Color32::from_rgb(12, 12, 14))
+                    .corner_radius(term_radius)
+                    .inner_margin(Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        for line in state.terminal_log.iter().rev().take(12).rev() {
+                            let color = if line.starts_with("~/work $") {
+                                Color32::WHITE
+                            } else if line.starts_with("err:") || line.starts_with("error:") {
+                                Color32::from_rgb(245, 92, 107)
+                            } else {
+                                Color32::from_rgb(160, 165, 172)
+                            };
+                            ui.label(RichText::new(line).monospace().size(12.0).color(color));
+                        }
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("~/work $").monospace().size(12.0).color(Color32::WHITE));
+                            let enter = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut state.sandbox_cmd)
+                                        .text_color(Color32::WHITE)
+                                        .frame(Frame::NONE)
+                                        .font(egui::FontId::monospace(12.0))
+                                        .desired_width(ui.available_width() - 36.0),
+                                )
+                                .lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            let run_btn = ui
+                                .add_enabled(
+                                    !state.sandbox_running,
+                                    egui::Button::new(RichText::new(">").monospace().size(12.0).color(Color32::WHITE))
+                                        .fill(Color32::from_rgb(38, 38, 42))
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(CornerRadius::same(6)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand);
+                            if (enter || run_btn.clicked()) && !state.sandbox_running {
+                                state.run_sandbox_command();
+                            }
+                        });
+                    });
+            }
+        });
 }
 
 fn metric_row(ui: &mut Ui, theme: MonoTheme, icon: IconKind, label: &str, sub: &str, pct: u8) {
@@ -140,20 +175,19 @@ fn draw_workspace(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     caption(ui, theme, tr(lang, "Изоляция и сеть", "Isolation & Network"));
     card_frame(theme).show(ui, |ui| {
         let backend_note = format!("Driver: {:?}", state.backend);
+        let modes = [
+            SandboxMode::Auto,
+            SandboxMode::Bubblewrap,
+            SandboxMode::Container,
+            SandboxMode::Process,
+        ];
+        let mut mode_idx = modes.iter().position(|m| *m == state.config.sandbox_mode).unwrap_or(0);
         setting_row(ui, theme, None, tr(lang, "Режим песочницы", "Sandbox Mode"), Some(&backend_note), |ui| {
-            for (lbl, mode) in [
-                ("Auto", SandboxMode::Auto),
-                ("bwrap", SandboxMode::Bubblewrap),
-                ("Container", SandboxMode::Container),
-                ("Process", SandboxMode::Process),
-            ] {
-                let tag = if state.config.sandbox_mode == mode { format!("[{lbl}]") } else { lbl.into() };
-                if pill_button(ui, theme, &tag, false, true).clicked() {
-                    state.config.sandbox_mode = mode;
-                }
+            if choice_tabs(ui, theme, &["Auto", "bwrap", "Container", "Process"], &mut mode_idx) {
+                state.config.sandbox_mode = modes[mode_idx];
             }
         });
-        divider(ui, theme);
+        inset_divider(ui, theme, 0.0);
 
         setting_row(
             ui,
@@ -165,14 +199,13 @@ fn draw_workspace(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 mono_switch(ui, theme, &mut state.config.internet_access, true);
             },
         );
-        divider(ui, theme);
+        inset_divider(ui, theme, 0.0);
 
+        let caps = [256u32, 512, 1024, 2048];
+        let mut cap_idx = caps.iter().position(|c| *c == state.config.sandbox_memory_mb).unwrap_or(1);
         setting_row(ui, theme, None, tr(lang, "Лимит памяти песочницы", "Memory Cap"), None, |ui| {
-            for mb in [256u32, 512, 1024, 2048] {
-                let tag = if state.config.sandbox_memory_mb == mb { format!("[{mb} MB]") } else { format!("{mb} MB") };
-                if pill_button(ui, theme, &tag, false, true).clicked() {
-                    state.config.sandbox_memory_mb = mb;
-                }
+            if choice_tabs(ui, theme, &["256 MB", "512 MB", "1024 MB", "2048 MB"], &mut cap_idx) {
+                state.config.sandbox_memory_mb = caps[cap_idx];
             }
         });
     });

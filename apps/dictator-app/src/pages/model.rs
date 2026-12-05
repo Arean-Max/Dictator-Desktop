@@ -8,7 +8,10 @@ use crate::pages::vault_unlock_card;
 use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
-use crate::widgets::{caption, card_frame, check_circle, divider, icon_tile, mono_switch, nav_row, note, page_header, pill_button, primary_pill_button, setting_row};
+use crate::widgets::{
+    caption, card_frame, choice_tabs, inset_divider, mono_switch, nav_row, note, page_header,
+    pill_button, primary_pill_button, selectable_row, setting_row,
+};
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
@@ -17,18 +20,27 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         theme,
         Section::Model.icon(),
         tr(lang, "Модель", "Model"),
-        tr(lang, "ИИ агента, локальные GGUF и правила его работы.", "Agent AI runtimes, Hugging Face GGUF models, and limits."),
+        tr(lang, "ИИ агента и правила его работы.", "Agent AI runtimes, Hugging Face GGUF models, and rules."),
     );
 
     draw_accounts_card(ui, theme, state);
     draw_model_card(ui, theme, state);
+    draw_behavior_card(ui, theme, state);
     draw_cloud_key_card(ui, theme, state);
 
     if state.model_show_add || state.config.provider == "hf-local" || !state.hf_repos.is_empty() || state.hf_download.is_some() {
         draw_hf_hub(ui, theme, state);
     }
+}
 
-    draw_limits_card(ui, theme, state);
+fn provider_icon(id: &str) -> IconKind {
+    match id {
+        "ollama" | "lmstudio" | "llamacpp" => IconKind::Ollama,
+        "hf-local" => IconKind::HuggingFace,
+        "anthropic" => IconKind::Claude,
+        "openai" => IconKind::OpenAi,
+        _ => IconKind::KeyChip,
+    }
 }
 
 fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -37,48 +49,42 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let featured = ["ollama", "hf-local", "anthropic", "openai"];
 
     card_frame(theme).show(ui, |ui| {
-        for (idx, id) in featured.iter().enumerate() {
-            if idx > 0 {
-                divider(ui, theme);
-            }
+        for id in &featured {
             if let Some(p) = state.providers.iter().find(|p| p.id == *id).cloned() {
                 provider_row(ui, theme, state, &p);
+                inset_divider(ui, theme, 36.0);
             }
         }
-        divider(ui, theme);
 
         let add_sub = tr(
             lang,
-            "LM Studio, llama.cpp, OpenRouter, Grok, Hugging Face Hub...",
-            "LM Studio, llama.cpp, OpenRouter, Grok, Hugging Face Hub...",
+            "LM Studio, llama.cpp, Hugging Face Hub, OpenRouter, Grok...",
+            "LM Studio, llama.cpp, Hugging Face Hub, OpenRouter, Grok...",
         );
-        let add_resp = ui.horizontal(|ui| {
-            icon_tile(ui, theme, IconKind::Plus);
-            ui.add_space(10.0);
-            ui.vertical(|ui| {
-                ui.label(RichText::new(tr(lang, "Добавить", "Add provider & GGUF")).size(13.0).color(theme.text));
-                ui.label(RichText::new(add_sub).size(11.5).color(theme.muted));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let lbl = if state.model_show_add {
-                    tr(lang, "Скрыть", "Hide")
-                } else {
-                    tr(lang, "Открыть", "Browse")
-                };
-                if pill_button(ui, theme, lbl, false, true).clicked() {
-                    state.model_show_add = !state.model_show_add;
-                }
-            });
-        });
-        let _ = add_resp;
+        if selectable_row(
+            ui,
+            theme,
+            Some(IconKind::Plus),
+            tr(lang, "Добавить", "Add"),
+            Some(add_sub),
+            false,
+            true,
+        ) {
+            state.model_show_add = !state.model_show_add;
+        }
 
         if state.model_show_add {
-            divider(ui, theme);
+            inset_divider(ui, theme, 36.0);
             ui.horizontal_wrapped(|ui| {
+                ui.add_space(36.0);
                 for p in &state.providers {
                     let selected = p.id == state.config.provider;
-                    let label = if selected { format!("* {}", p.title) } else { p.title.clone() };
-                    if pill_button(ui, theme, &label, false, true).clicked() {
+                    let clicked = if selected {
+                        primary_pill_button(ui, theme, &p.title, true).clicked()
+                    } else {
+                        pill_button(ui, theme, &p.title, false, true).clicked()
+                    };
+                    if clicked {
                         state.config.provider = p.id.clone();
                         state.config.custom_base_url.clear();
                         state.probe_provider(&p.id);
@@ -91,11 +97,12 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 let pid = state.config.provider.clone();
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr(lang, "Свой локальный URL:", "Custom local URL:")).size(12.0).color(theme.muted));
+                    ui.add_space(36.0);
+                    ui.label(RichText::new(tr(lang, "Локальный URL:", "Local URL:")).size(12.0).color(theme.muted));
                     ui.add(
                         egui::TextEdit::singleline(&mut state.config.custom_base_url)
                             .hint_text(hint_url)
-                            .desired_width(250.0),
+                            .desired_width(240.0),
                     );
                     if pill_button(ui, theme, tr(lang, "Применить", "Apply"), false, true).clicked() {
                         if state.config.custom_base_url.trim().is_empty() {
@@ -104,13 +111,22 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                             state.config.custom_base_url = clean;
                             state.probe_provider(&pid);
                         } else {
-                            state.error = Some(tr(lang, "URL должен вести на локальный/приватный адрес", "Custom URL must point to a local/private host").into());
+                            state.error = Some(tr(lang, "URL должен вести на локальный адрес", "Custom URL must point to a local host").into());
                         }
                     }
                 });
             }
         }
     });
+    note(
+        ui,
+        theme,
+        tr(
+            lang,
+            "Подключайте сколько угодно аккаунтов и переключайтесь одним нажатием.",
+            "Connect as many AI accounts as you want and switch with one click.",
+        ),
+    );
 }
 
 fn provider_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, p: &ModelProvider) {
@@ -119,9 +135,9 @@ fn provider_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, p: &ModelPr
     let probe = state.provider_probes.get(&p.id).map(|x| x.0.clone());
     let sub = if active {
         let base = if p.is_local {
-            tr(lang, "Используется · Локально · API-ключ не нужен", "Active · Local · No API key needed")
+            tr(lang, "Используется · Локально · API-ключ не нужен", "Active · Local · API key not required")
         } else {
-            tr(lang, "Используется · Ключ в Секретах", "Active · Key stored in Vault")
+            tr(lang, "Используется · ключ в Секретах", "Active · Key stored in Vault")
         };
         match probe {
             Some(HealthStatus::Ok) => format!("{base} · Online"),
@@ -132,19 +148,14 @@ fn provider_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, p: &ModelPr
     } else if p.is_local {
         tr(lang, "Локально · API-ключ не нужен", "Local runtime · Zero cloud uploads").to_string()
     } else {
-        tr(lang, "Внешний API · Ключ в Секретах", "External API · Encrypted in Vault").to_string()
+        tr(lang, "Внешний API · ключ в Секретах", "External API · Encrypted in Vault").to_string()
     };
 
-    let icon = if p.is_local { IconKind::Model } else { IconKind::KeyChip };
-    setting_row(ui, theme, Some(icon), &p.title, Some(&sub), |ui| {
-        if active {
-            check_circle(ui, theme);
-        } else if pill_button(ui, theme, tr(lang, "Выбрать", "Select"), false, true).clicked() {
-            state.config.provider = p.id.clone();
-            state.config.custom_base_url.clear();
-            state.probe_provider(&p.id);
-        }
-    });
+    if selectable_row(ui, theme, Some(provider_icon(&p.id)), &p.title, Some(&sub), active, false) {
+        state.config.provider = p.id.clone();
+        state.config.custom_base_url.clear();
+        state.probe_provider(&p.id);
+    }
 }
 
 fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -178,8 +189,12 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                         ui.horizontal_wrapped(|ui| {
                             for m in &probed_models {
                                 let act = state.config.model == *m;
-                                let txt = if act { format!("* {m}") } else { m.clone() };
-                                if pill_button(ui, theme, &txt, false, true).clicked() {
+                                let clicked = if act {
+                                    primary_pill_button(ui, theme, m, true).clicked()
+                                } else {
+                                    pill_button(ui, theme, m, false, true).clicked()
+                                };
+                                if clicked {
                                     state.config.model = m.clone();
                                     state.notice = Some(format!("Model: {m}"));
                                 }
@@ -191,7 +206,7 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                         note(
                             ui,
                             theme,
-                            tr(lang, "Локальные модели не найдены. Скачайте GGUF на Hugging Face ниже.", "No local models detected. Download a GGUF from Hugging Face below."),
+                            tr(lang, "Локальные модели не найдены. Скачайте GGUF через + Добавить или Hugging Face ниже.", "No local models detected. Download a GGUF from Hugging Face below."),
                         );
                     } else {
                         for item in &local {
@@ -209,7 +224,7 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 });
             });
         }
-        divider(ui, theme);
+        inset_divider(ui, theme, 36.0);
 
         setting_row(
             ui,
@@ -219,6 +234,71 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             Some(tr(lang, "Быстро для простых вопросов, полная модель для сложных задач", "Fast replies for short tasks, full model for complex work")),
             |ui| {
                 mono_switch(ui, theme, &mut state.config.auto_speed, true);
+            },
+        );
+    });
+}
+
+fn draw_behavior_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
+    let lang = state.config.language;
+    caption(ui, theme, tr(lang, "Поведение", "Behavior"));
+    card_frame(theme).show(ui, |ui| {
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Privacy),
+            tr(lang, "Доступ в интернет", "Internet access"),
+            Some(tr(lang, "Выключен по умолчанию для полной изоляции песочницы", "Disabled by default for strict sandbox isolation")),
+            |ui| {
+                mono_switch(ui, theme, &mut state.config.internet_access, true);
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Power),
+            tr(lang, "Выполнять команды без вопросов", "Run actions without asking"),
+            Some(tr(lang, "Отключено в режиме Lockdown", "Overridden when Lockdown Mode is active")),
+            |ui| {
+                mono_switch(ui, theme, &mut state.config.auto_approve, !state.config.lockdown);
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        let caps = [100u32, 500, 2000];
+        let mut cap_idx = caps.iter().position(|c| *c == state.config.daily_limit).unwrap_or(2);
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Gauge),
+            tr(lang, "Запросы к ИИ в день", "Daily AI request quota"),
+            Some(&format!("{}: {}", tr(lang, "Использовано сегодня", "Used today"), state.usage.used_today())),
+            |ui| {
+                if choice_tabs(ui, theme, &["100", "500", "2000"], &mut cap_idx) {
+                    state.config.daily_limit = caps[cap_idx];
+                }
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        let unloads = [0u64, 60, 300, 900];
+        let mut u_idx = unloads.iter().position(|s| *s == state.config.auto_unload_idle_secs).unwrap_or(0);
+        let u_labels = match lang {
+            dictator_core::UiLanguage::Ru => ["Выкл", "1м", "5м", "15м"],
+            dictator_core::UiLanguage::En => ["Off", "1m", "5m", "15m"],
+        };
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Tray),
+            tr(lang, "Автовыгрузка модели ОЗУ", "Auto-unload idle model"),
+            Some(tr(lang, "Освобождает память при простое llama-server", "Frees RAM when llama-server sits idle")),
+            |ui| {
+                if choice_tabs(ui, theme, &u_labels, &mut u_idx) {
+                    state.config.auto_unload_idle_secs = unloads[u_idx];
+                }
             },
         );
     });
@@ -292,7 +372,7 @@ fn draw_hf_hub(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             });
         }
-        divider(ui, theme);
+        inset_divider(ui, theme, 0.0);
 
         ui.horizontal(|ui| {
             let enter = ui
@@ -350,44 +430,5 @@ fn draw_hf_hub(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             }
         }
-    });
-}
-
-fn draw_limits_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
-    let lang = state.config.language;
-    caption(ui, theme, tr(lang, "Лимиты ОЗУ и квоты", "Memory & Quotas"));
-    card_frame(theme).show(ui, |ui| {
-        setting_row(
-            ui,
-            theme,
-            None,
-            tr(lang, "Автовыгрузка простаивающей модели", "Auto-unload idle model"),
-            Some(tr(lang, "Освобождает ОЗУ, когда локальная модель не используется", "Frees RAM when llama-server sits idle")),
-            |ui| {
-                for (lbl, secs) in [("Never", 0u64), ("1m", 60), ("5m", 300), ("15m", 900)] {
-                    let tag = if state.config.auto_unload_idle_secs == secs { format!("[{lbl}]") } else { lbl.into() };
-                    if pill_button(ui, theme, &tag, false, true).clicked() {
-                        state.config.auto_unload_idle_secs = secs;
-                    }
-                }
-            },
-        );
-        divider(ui, theme);
-
-        setting_row(
-            ui,
-            theme,
-            None,
-            tr(lang, "Максимум токенов / дневной лимит", "Max tokens / Daily quota"),
-            Some(&format!("{} used today", state.usage.used_today())),
-            |ui| {
-                for cap in [2000u32, 500, 100] {
-                    let tag = if state.config.daily_limit == cap { format!("[{cap}]") } else { cap.to_string() };
-                    if pill_button(ui, theme, &tag, false, true).clicked() {
-                        state.config.daily_limit = cap;
-                    }
-                }
-            },
-        );
     });
 }
