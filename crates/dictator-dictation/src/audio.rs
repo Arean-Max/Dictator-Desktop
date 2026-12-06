@@ -50,3 +50,38 @@ pub fn encode_wav_pcm16(samples: &[f32]) -> Vec<u8> {
     }
     out
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DictationTone {
+    Start,
+    Stop,
+    Done,
+    Cancel,
+    Error,
+}
+
+pub fn synthesize_tone_wav(tone: DictationTone, volume_pct: u8) -> Vec<u8> {
+    let amp = (f32::from(volume_pct.min(100)) / 100.0) * 0.24;
+    if amp <= 0.001 {
+        return encode_wav_pcm16(&[0.0; 160]);
+    }
+    let notes: &[(f32, f32)] = match tone {
+        DictationTone::Start => &[(523.25, 0.055), (659.25, 0.065)],
+        DictationTone::Stop => &[(587.33, 0.048), (440.0, 0.055)],
+        DictationTone::Done => &[(659.25, 0.055), (880.0, 0.08)],
+        DictationTone::Cancel => &[(392.0, 0.05), (293.66, 0.06)],
+        DictationTone::Error => &[(240.0, 0.065), (196.0, 0.095)],
+    };
+    let mut samples = Vec::new();
+    for &(freq, secs) in notes {
+        let count = ((f32::from(SAMPLE_RATE as u16) * secs) as usize).max(160);
+        for i in 0..count {
+            let t = i as f32 / SAMPLE_RATE as f32;
+            let env = (i as f32 / (count as f32 * 0.14).max(1.0)).min(1.0)
+                * (1.0 - (i as f32 / count as f32).powf(1.6));
+            let s = (std::f32::consts::TAU * freq * t).sin() * amp * env;
+            samples.push(s);
+        }
+    }
+    encode_wav_pcm16(&samples)
+}
