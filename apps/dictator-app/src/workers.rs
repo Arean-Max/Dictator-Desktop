@@ -203,8 +203,11 @@ impl AppState {
         } else {
             provider.base_url.clone()
         };
-        let key = self.read_vault_secret(Self::secret_name_for_provider(&provider.id))
-            .unwrap_or_else(|| "local".into());
+        let secret_opt = self.read_vault_secret(Self::secret_name_for_provider(&provider.id));
+        if !provider.is_local && secret_opt.is_none() {
+            return;
+        }
+        let key = secret_opt.unwrap_or_else(|| "local".into());
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
             let pid = provider.id.clone();
@@ -363,6 +366,7 @@ impl AppState {
             provider: self.config.provider.clone(),
             model: self.config.model.clone(),
             max_tokens: self.config.max_tokens,
+            custom_instructions: self.config.custom_instructions.clone(),
         }
     }
 
@@ -487,7 +491,8 @@ impl AppState {
             });
             return;
         }
-        match AudioCapture::start() {
+        let dev = self.config.dictation_device.clone();
+        match AudioCapture::start_on(Some(&dev)) {
             Ok(cap) => {
                 self.capture = Some(cap);
                 self.dot_scope.stage = DotScopeStage::Recording;

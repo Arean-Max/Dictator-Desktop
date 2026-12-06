@@ -33,6 +33,7 @@ pub struct AgentEnv {
     pub provider: String,
     pub model: String,
     pub max_tokens: u32,
+    pub custom_instructions: String,
 }
 
 #[derive(Clone)]
@@ -75,11 +76,16 @@ pub fn build_system_prompt(env: &AgentEnv, memories: &[String]) -> String {
     } else {
         memories.join("\n- ")
     };
+    let rules_block = if env.custom_instructions.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\nCustom instructions:\n{}", env.custom_instructions.trim())
+    };
     format!(
         "You are Dictator, a private local-first desktop assistant on {os_name}.\n\
         Workspace: {} (sandbox {:?}, network {}).\n\
         Active MCP servers: {}.\n\
-        Recalled memories:\n- {mem_block}\n\
+        Recalled memories:\n- {mem_block}{rules_block}\n\
         Use tools carefully when actions are requested, keep replies concise, and never fabricate outputs.",
         env.workspace.display(),
         env.backend,
@@ -126,6 +132,31 @@ pub fn agent_tool_definitions() -> Vec<serde_json::Value> {
                     "content": { "type": "string" }
                 },
                 "required": ["relative", "content"]
+            }),
+        ),
+        tool_def(
+            "edit_file",
+            "Replace exact target text inside a UTF-8 file in the sandbox workspace.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "relative": { "type": "string" },
+                    "target": { "type": "string" },
+                    "replacement": { "type": "string" }
+                },
+                "required": ["relative", "target", "replacement"]
+            }),
+        ),
+        tool_def(
+            "search_files",
+            "Search for matching lines across text files inside the sandbox workspace.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "relative": { "type": "string" }
+                },
+                "required": ["query"]
             }),
         ),
         tool_def(
@@ -364,7 +395,7 @@ async fn step_agent_loop(
 fn requires_confirmation(env: &AgentEnv, tool_name: &str) -> bool {
     let mutating = matches!(
         tool_name,
-        "run_command" | "write_file" | "call_mcp_tool" | "send_file"
+        "run_command" | "write_file" | "edit_file" | "call_mcp_tool" | "send_file"
     );
     if !mutating {
         return false;
@@ -380,6 +411,10 @@ fn summarize_call(call: &PendingToolCall) -> String {
         ),
         "write_file" => format!(
             "Write file {}?",
+            call.args["relative"].as_str().unwrap_or("")
+        ),
+        "edit_file" => format!(
+            "Edit file {}?",
             call.args["relative"].as_str().unwrap_or("")
         ),
         "call_mcp_tool" => format!(
@@ -456,6 +491,36 @@ async fn execute_single_tool(
                     }
                 }
                 Err(err) => format!("path rejected: {err}"),
+            }
+        }
+        "edit_file" => {
+            let rel = call.args["relative"].as_str().unwrap_or("");
+            let target = call.args["target"].as_str().unwrap_or("");
+            let replacement = call.args["replacement"].as_str().unwrap_or("");
+            match resolve_under(&env.workspace, rel)
+                .and_then(|p| std::fs::read_to_string(&p).map(|text| (p, text)).map_err(Into::into))
+            {
+                Ok((_, _)) if target.is_empty() => "target text must not be empty".into(),
+                Ok((_, text)) if !text.contains(target) => {
+                    format!("target substring not found in {rel}")
+                }
+                Ok((path, text)) => {
+                    let updated = text.replacen(target, replacement, 1);
+                    match std::fs::write(&path, updated.as_bytes()) {
+                        Ok(()) => format!("edited {rel}"),
+                        Err(err) => format!("write error: {err}"),
+                    }
+                }
+                Err(err) => format!("edit error: {err}"),
+            }
+        }
+        "search_files" => {
+            let query = call.args["query"].as_str().unwrap_or("").trim();
+            let rel = call.args["relative"].as_str().unwrap_or(".");
+            if query.is_empty() {
+                "empty search query".into()
+            } else {
+                search_workspace_files(&env.workspace, rel, query)
             }
         }
         "remember" => {
@@ -805,13 +870,93 @@ fn strip_html_text(html: &str) -> String {
         .to_string()
 }
 
+fn search_workspace_files(workspace: &PathBuf, rel: &str, query: &str) -> String {
+    let Ok(root) = resolve_under(workspace, rel) else {
+        return "invalid relative path".into();
+    };
+    let needle = query.to_lowercase();
+    let mut stack = vec![root];
+    let mut hits = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "models" || name == "bin" {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.len() > 256 * 1024 {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let rel_path = path.strip_prefix(workspace).unwrap_or(&path).display().to_string();
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_lowercase().contains(&needle) {
+                    let clipped: String = line.chars().take(120).collect();
+                    hits.push(format!("{rel_path}:{}: {clipped}", idx + 1));
+                    if hits.len() >= 40 {
+                        return hits.join("\n");
+                    }
+                }
+            }
+        }
+    }
+    if hits.is_empty() {
+        "no matches found".into()
+    } else {
+        hits.join("\n")
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::strip_html_text;
+    use super::*;
 
     #[test]
     fn strip_html_extracts_clean_text() {
         let html = "<html><head><style>body{color:red}</style></head><body><h1>Title &amp; More</h1><script>alert(1)</script><p>Hello</p></body></html>";
         assert_eq!(strip_html_text(html), "Title & More Hello");
+    }
+
+    #[test]
+    fn system_prompt_and_workspace_search_work() {
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("dictator-agent-test-{ts}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "alpha\nbeta needle gamma\n").unwrap();
+
+        let env = AgentEnv {
+            workspace: dir.clone(),
+            db_path: dir.join("state.db"),
+            backend: SandboxBackend::Process,
+            internet_access: false,
+            sandbox_memory_mb: 512,
+            auto_approve: false,
+            lockdown: false,
+            mcp_servers: Vec::new(),
+            proxy_port: 0,
+            proxy_token: Zeroizing::new(String::new()),
+            provider: "ollama".into(),
+            model: "qwen3:4b".into(),
+            max_tokens: 4096,
+            custom_instructions: "Always verify builds cleanly.".into(),
+        };
+        let prompt = build_system_prompt(&env, &["Likes concise replies".into()]);
+        assert!(prompt.contains("Always verify builds cleanly."));
+        assert!(prompt.contains("Likes concise replies"));
+        let hits = search_workspace_files(&dir, ".", "NEEDLE");
+        assert!(hits.contains("notes.txt:2: beta needle gamma"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -294,6 +294,63 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 },
             );
             inset_divider(ui, theme, 36.0);
+            let mut mic_choices: Vec<String> = vec![tr(lang, "Системный по умолчанию", "System Default").into()];
+            for dev in &state.input_devices {
+                mic_choices.push(dev.clone());
+            }
+            let mut mic_idx = if state.config.dictation_device.is_empty() {
+                0
+            } else {
+                state
+                    .input_devices
+                    .iter()
+                    .position(|d| d == &state.config.dictation_device)
+                    .map(|i| i + 1)
+                    .unwrap_or(0)
+            };
+            let current_mic = mic_choices[mic_idx].clone();
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Dictation),
+                tr(lang, "Микрофон", "Microphone Device"),
+                Some(&current_mic),
+                |ui| {
+                    if mic_choices.len() > 1 {
+                        if pill_button(ui, theme, tr(lang, "Сменить", "Cycle"), false, true).clicked() {
+                            mic_idx = (mic_idx + 1) % mic_choices.len();
+                            state.config.dictation_device = if mic_idx == 0 {
+                                String::new()
+                            } else {
+                                state.input_devices[mic_idx - 1].clone()
+                            };
+                        }
+                        ui.add_space(4.0);
+                    }
+                    if pill_button(ui, theme, tr(lang, "Обновить", "Refresh"), false, true).clicked() {
+                        state.refresh_input_devices();
+                    }
+                },
+            );
+            inset_divider(ui, theme, 36.0);
+            let (paste_msg, paste_ok) = crate::desktop_os::dictation_paste_status();
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Terminal),
+                tr(lang, "Готовность системы вставки", "System Paste Readiness"),
+                Some(paste_msg),
+                |ui| {
+                    let badge = if paste_ok {
+                        tr(lang, "Готово", "Ready")
+                    } else {
+                        tr(lang, "Нужна настройка", "Needs setup")
+                    };
+                    let color = if paste_ok { theme.ok } else { theme.warn };
+                    ui.label(bold_text(badge, 12.0, color));
+                },
+            );
+            inset_divider(ui, theme, 36.0);
             setting_row(
                 ui,
                 theme,

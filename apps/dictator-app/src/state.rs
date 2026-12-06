@@ -209,6 +209,7 @@ pub struct AppState {
     pub dictation_side: usize,
     pub dictation_ai_cleanup: bool,
     pub hotkey_picker_open: bool,
+    pub input_devices: Vec<String>,
     pub capture: Option<AudioCapture>,
     pub dot_scope: DotScopeSimulation,
     pub last_transcript: String,
@@ -392,6 +393,7 @@ impl AppState {
             dictation_side: 1,
             dictation_ai_cleanup: false,
             hotkey_picker_open: false,
+            input_devices: dictator_dictation::list_input_devices(),
             capture: None,
             dot_scope: DotScopeSimulation::new(DotScopeTuning::default()),
             last_transcript: String::new(),
@@ -518,6 +520,10 @@ impl AppState {
 
     pub fn refresh_local_models(&mut self) {
         self.local_models = scan_local_models(&self.paths.models_dir).unwrap_or_default();
+    }
+
+    pub fn refresh_input_devices(&mut self) {
+        self.input_devices = dictator_dictation::list_input_devices();
     }
 
     pub fn refresh_workspace_files(&mut self) {
