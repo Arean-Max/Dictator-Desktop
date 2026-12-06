@@ -381,6 +381,22 @@ fn trigger_os_paste() {
 }
 
 #[cfg(target_os = "windows")]
+mod win_clip {
+    use std::ffi::c_void;
+    unsafe extern "system" {
+        pub fn OpenClipboard(hwnd: *mut c_void) -> i32;
+        pub fn EmptyClipboard() -> i32;
+        pub fn GetClipboardData(fmt: u32) -> *mut c_void;
+        pub fn SetClipboardData(fmt: u32, hmem: *mut c_void) -> *mut c_void;
+        pub fn CloseClipboard() -> i32;
+        pub fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        pub fn GlobalLock(hmem: *mut c_void) -> *mut c_void;
+        pub fn GlobalUnlock(hmem: *mut c_void) -> i32;
+        pub fn GlobalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn open_clipboard_retry(open_fn: unsafe extern "system" fn(*mut std::ffi::c_void) -> i32) -> bool {
     for _ in 0..5 {
         if unsafe { open_fn(std::ptr::null_mut()) } != 0 {
@@ -393,23 +409,15 @@ fn open_clipboard_retry(open_fn: unsafe extern "system" fn(*mut std::ffi::c_void
 
 #[cfg(target_os = "windows")]
 fn read_os_clipboard() -> Option<String> {
-    use std::ffi::c_void;
-    unsafe extern "system" {
-        fn OpenClipboard(hwnd: *mut c_void) -> i32;
-        fn GetClipboardData(fmt: u32) -> *mut c_void;
-        fn CloseClipboard() -> i32;
-        fn GlobalLock(hmem: *mut c_void) -> *mut u16;
-        fn GlobalUnlock(hmem: *mut c_void) -> i32;
-    }
     unsafe {
-        if !open_clipboard_retry(OpenClipboard) {
+        if !open_clipboard_retry(win_clip::OpenClipboard) {
             return None;
         }
-        let handle = GetClipboardData(13);
+        let handle = win_clip::GetClipboardData(13);
         let res = if handle.is_null() {
             None
         } else {
-            let ptr = GlobalLock(handle);
+            let ptr = win_clip::GlobalLock(handle) as *const u16;
             if ptr.is_null() {
                 None
             } else {
@@ -419,50 +427,39 @@ fn read_os_clipboard() -> Option<String> {
                 }
                 let slice = std::slice::from_raw_parts(ptr, len);
                 let s = String::from_utf16_lossy(slice);
-                GlobalUnlock(handle);
+                win_clip::GlobalUnlock(handle);
                 Some(s)
             }
         };
-        CloseClipboard();
+        win_clip::CloseClipboard();
         res
     }
 }
 
 #[cfg(target_os = "windows")]
 fn write_os_clipboard(text: &str) {
-    use std::ffi::c_void;
-    unsafe extern "system" {
-        fn OpenClipboard(hwnd: *mut c_void) -> i32;
-        fn EmptyClipboard() -> i32;
-        fn SetClipboardData(fmt: u32, hmem: *mut c_void) -> *mut c_void;
-        fn CloseClipboard() -> i32;
-        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
-        fn GlobalLock(hmem: *mut c_void) -> *mut c_void;
-        fn GlobalUnlock(hmem: *mut c_void) -> i32;
-        fn GlobalFree(hmem: *mut c_void) -> *mut c_void;
-    }
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
     let bytes_len = wide.len() * 2;
     unsafe {
-        if !open_clipboard_retry(OpenClipboard) {
+        if !open_clipboard_retry(win_clip::OpenClipboard) {
             return;
         }
-        EmptyClipboard();
-        let hmem = GlobalAlloc(0x0042, bytes_len);
+        win_clip::EmptyClipboard();
+        let hmem = win_clip::GlobalAlloc(0x0042, bytes_len);
         if !hmem.is_null() {
-            let dst = GlobalLock(hmem) as *mut u16;
+            let dst = win_clip::GlobalLock(hmem) as *mut u16;
             if !dst.is_null() {
                 std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
-                GlobalUnlock(hmem);
-                if SetClipboardData(13, hmem).is_null() {
-                    GlobalFree(hmem);
+                win_clip::GlobalUnlock(hmem);
+                if win_clip::SetClipboardData(13, hmem).is_null() {
+                    win_clip::GlobalFree(hmem);
                 }
             } else {
-                GlobalFree(hmem);
+                win_clip::GlobalFree(hmem);
             }
         }
-        CloseClipboard();
+        win_clip::CloseClipboard();
     }
 }
 
