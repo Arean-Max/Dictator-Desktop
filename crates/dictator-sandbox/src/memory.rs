@@ -58,6 +58,15 @@ pub struct MemoryRecord {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRecord {
+    pub id: i64,
+    pub title: String,
+    pub due: String,
+    pub done: bool,
+    pub created_at: i64,
+}
+
 pub struct MemoryStore {
     conn: Connection,
 }
@@ -81,6 +90,13 @@ impl MemoryStore {
                 action TEXT NOT NULL,
                 outcome TEXT NOT NULL,
                 detail TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                due TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL
             );",
         )
@@ -161,6 +177,44 @@ impl MemoryStore {
 
     pub fn clear_activity(&self) -> Result<(), CoreError> {
         self.conn.execute("DELETE FROM activity", []).map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn add_task(&self, title: &str, due: &str) -> Result<i64, CoreError> {
+        self.conn
+            .execute(
+                "INSERT INTO tasks (title, due, done, created_at) VALUES (?1, ?2, 0, ?3)",
+                params![title, due, epoch_secs()],
+            )
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn list_tasks(&self, include_done: bool, limit: usize) -> Result<Vec<TaskRecord>, CoreError> {
+        let sql = if include_done {
+            "SELECT id, title, due, done, created_at FROM tasks ORDER BY done ASC, id DESC LIMIT ?1"
+        } else {
+            "SELECT id, title, due, done, created_at FROM tasks WHERE done = 0 ORDER BY id DESC LIMIT ?1"
+        };
+        let mut stmt = self.conn.prepare(sql).map_err(|e| CoreError::Io(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                Ok(TaskRecord {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    due: r.get(2)?,
+                    done: r.get::<_, i64>(3)? != 0,
+                    created_at: r.get(4)?,
+                })
+            })
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| CoreError::Io(e.to_string()))
+    }
+
+    pub fn complete_task(&self, id: i64) -> Result<(), CoreError> {
+        self.conn
+            .execute("UPDATE tasks SET done = 1 WHERE id = ?1", params![id])
+            .map_err(|e| CoreError::Io(e.to_string()))?;
         Ok(())
     }
 }

@@ -23,6 +23,12 @@ fn sqlite_memory_activity_and_host_guards() {
     assert_eq!(logs.len(), 1);
     assert_eq!(logs[0].outcome, "blocked");
 
+    let task_id = store.add_task("Call Anna", "today 17:00").unwrap();
+    assert_eq!(store.list_tasks(false, 10).unwrap().len(), 1);
+    store.complete_task(task_id).unwrap();
+    assert!(store.list_tasks(false, 10).unwrap().is_empty());
+    assert!(store.list_tasks(true, 10).unwrap()[0].done);
+
     assert!(open_https_url("http://example.com").is_err());
     assert!(open_https_url("https://169.254.169.254/").is_err());
     assert!(list_workspace_dir(&dir, "../etc").is_err());
