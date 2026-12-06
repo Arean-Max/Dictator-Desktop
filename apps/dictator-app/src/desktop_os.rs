@@ -318,7 +318,7 @@ pub fn apply_dictation_output(text: &str, copy_only: bool, restore_clipboard: bo
             if restore_clipboard
                 && let Some(old) = prev
             {
-                std::thread::sleep(Duration::from_millis(280));
+                std::thread::sleep(Duration::from_millis(320));
                 write_os_clipboard(&old);
             }
         }
@@ -350,7 +350,13 @@ fn write_os_clipboard(text: &str) {
         ("xclip", &["-selection", "clipboard"][..]),
         ("xsel", &["-ib"][..]),
     ] {
-        if let Ok(mut child) = Command::new(prog).args(args).stdin(Stdio::piped()).spawn() {
+        if let Ok(mut child) = Command::new(prog)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(text.as_bytes());
             }
@@ -375,6 +381,17 @@ fn trigger_os_paste() {
 }
 
 #[cfg(target_os = "windows")]
+fn open_clipboard_retry(open_fn: unsafe extern "system" fn(*mut std::ffi::c_void) -> i32) -> bool {
+    for _ in 0..5 {
+        if unsafe { open_fn(std::ptr::null_mut()) } != 0 {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    false
+}
+
+#[cfg(target_os = "windows")]
 fn read_os_clipboard() -> Option<String> {
     use std::ffi::c_void;
     unsafe extern "system" {
@@ -385,7 +402,7 @@ fn read_os_clipboard() -> Option<String> {
         fn GlobalUnlock(hmem: *mut c_void) -> i32;
     }
     unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        if !open_clipboard_retry(OpenClipboard) {
             return None;
         }
         let handle = GetClipboardData(13);
@@ -422,12 +439,13 @@ fn write_os_clipboard(text: &str) {
         fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
         fn GlobalLock(hmem: *mut c_void) -> *mut c_void;
         fn GlobalUnlock(hmem: *mut c_void) -> i32;
+        fn GlobalFree(hmem: *mut c_void) -> *mut c_void;
     }
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
     let bytes_len = wide.len() * 2;
     unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        if !open_clipboard_retry(OpenClipboard) {
             return;
         }
         EmptyClipboard();
@@ -437,7 +455,11 @@ fn write_os_clipboard(text: &str) {
             if !dst.is_null() {
                 std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
                 GlobalUnlock(hmem);
-                let _ = SetClipboardData(13, hmem);
+                if SetClipboardData(13, hmem).is_null() {
+                    GlobalFree(hmem);
+                }
+            } else {
+                GlobalFree(hmem);
             }
         }
         CloseClipboard();

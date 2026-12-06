@@ -105,8 +105,13 @@ fn draw_about(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         ui.add_space(6.0);
         ui.label(bold_text("Dictator", 20.0, theme.text));
         ui.add_space(2.0);
+        let ver = env!("CARGO_PKG_VERSION");
         ui.label(reg_text(
-            tr(lang, "Версия 0.1.0 (локальная сборка)", "Version 0.1.0 (local build)"),
+            &format!(
+                "{} {ver} ({})",
+                tr(lang, "Версия", "Version"),
+                tr(lang, "локальная сборка", "local build")
+            ),
             12.5,
             theme.muted,
         ));
@@ -122,7 +127,7 @@ fn draw_about(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 let copy_lbl = tr(lang, "Копировать", "Copy");
                 if pill_button(ui, theme, copy_lbl, false, true).clicked() {
                     ui.ctx().copy_text(format!(
-                        "Dictator Desktop 0.1.0 ({os_name}, {}, {})",
+                        "Dictator Desktop {ver} ({os_name}, {}, {})",
                         state.config.provider,
                         if state.config.model.is_empty() { "default" } else { &state.config.model }
                     ));
