@@ -16,11 +16,16 @@ pub struct AudioCapture {
 
 impl AudioCapture {
     pub fn start() -> Result<Self, CoreError> {
+        Self::start_on(None)
+    }
+
+    pub fn start_on(device: Option<&str>) -> Result<Self, CoreError> {
         let stop = Arc::new(AtomicBool::new(false));
         let level_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let stop_flag = Arc::clone(&stop);
         let meter = Arc::clone(&level_bits);
-        let worker = std::thread::spawn(move || record_loop(&stop_flag, &meter));
+        let dev_owned = device.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let worker = std::thread::spawn(move || record_loop(&stop_flag, &meter, dev_owned.as_deref()));
         Ok(Self { stop, level_bits, worker: Some(worker) })
     }
 
@@ -44,8 +49,31 @@ fn update_meter(meter: &AtomicU32, chunk: &[f32]) {
 }
 
 #[cfg(target_os = "linux")]
-fn record_loop(stop: &AtomicBool, meter: &AtomicU32) -> Result<Vec<f32>, CoreError> {
-    use std::ffi::c_void;
+pub fn list_input_devices() -> Vec<String> {
+    let Ok(out) = std::process::Command::new("pactl")
+        .args(["list", "short", "sources"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .filter(|name| !name.ends_with(".monitor"))
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn record_loop(
+    stop: &AtomicBool,
+    meter: &AtomicU32,
+    device: Option<&str>,
+) -> Result<Vec<f32>, CoreError> {
+    use std::ffi::{c_void, CString};
     use std::os::raw::{c_char, c_int};
 
     #[repr(C)]
@@ -66,8 +94,10 @@ fn record_loop(stop: &AtomicBool, meter: &AtomicU32) -> Result<Vec<f32>, CoreErr
     let pa_free: libloading::Symbol<PaFree> = unsafe { lib.get(b"pa_simple_free\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
 
     let spec = SampleSpec { format: 5, rate: SAMPLE_RATE, channels: 1 };
+    let dev_cstr = device.and_then(|d| CString::new(d).ok());
+    let dev_ptr = dev_cstr.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
     let mut err: c_int = 0;
-    let handle = unsafe { pa_new(std::ptr::null(), c"Dictator".as_ptr(), 2, std::ptr::null(), c"dictation".as_ptr(), &spec, std::ptr::null(), std::ptr::null(), &mut err) };
+    let handle = unsafe { pa_new(std::ptr::null(), c"Dictator".as_ptr(), 2, dev_ptr, c"dictation".as_ptr(), &spec, std::ptr::null(), std::ptr::null(), &mut err) };
     if handle.is_null() {
         return Err(CoreError::Io(format!("pulseaudio open failed: {err}")));
     }
@@ -87,7 +117,56 @@ fn record_loop(stop: &AtomicBool, meter: &AtomicU32) -> Result<Vec<f32>, CoreErr
 }
 
 #[cfg(target_os = "windows")]
-fn record_loop(stop: &AtomicBool, meter: &AtomicU32) -> Result<Vec<f32>, CoreError> {
+#[repr(C)]
+struct WaveInCapsW {
+    mid: u16,
+    pid: u16,
+    driver_version: u32,
+    sz_pname: [u16; 32],
+    formats: u32,
+    channels: u16,
+    reserved: u16,
+}
+
+#[cfg(target_os = "windows")]
+pub fn list_input_devices() -> Vec<String> {
+    type GetNumDevs = unsafe extern "system" fn() -> u32;
+    type GetDevCapsW = unsafe extern "system" fn(usize, *mut WaveInCapsW, u32) -> u32;
+
+    let Ok(lib) = (unsafe { libloading::Library::new("winmm.dll") }) else {
+        return Vec::new();
+    };
+    let (Ok(count_fn), Ok(caps_fn)) = (unsafe {
+        (
+            lib.get::<GetNumDevs>(b"waveInGetNumDevs\0"),
+            lib.get::<GetDevCapsW>(b"waveInGetDevCapsW\0"),
+        )
+    }) else {
+        return Vec::new();
+    };
+
+    let count = unsafe { count_fn() };
+    let caps_size = std::mem::size_of::<WaveInCapsW>() as u32;
+    let mut out = Vec::new();
+    for idx in 0..count {
+        let mut caps: WaveInCapsW = unsafe { std::mem::zeroed() };
+        if unsafe { caps_fn(idx as usize, &mut caps, caps_size) } == 0 {
+            let end = caps.sz_pname.iter().position(|&c| c == 0).unwrap_or(caps.sz_pname.len());
+            let name = String::from_utf16_lossy(&caps.sz_pname[..end]).trim().to_string();
+            if !name.is_empty() {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn record_loop(
+    stop: &AtomicBool,
+    meter: &AtomicU32,
+    device: Option<&str>,
+) -> Result<Vec<f32>, CoreError> {
     use std::ffi::c_void;
 
     #[repr(C)]
@@ -127,6 +206,11 @@ fn record_loop(stop: &AtomicBool, meter: &AtomicU32) -> Result<Vec<f32>, CoreErr
     let stop_fn: libloading::Symbol<WaveCtrl> = unsafe { lib.get(b"waveInStop\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
     let close: libloading::Symbol<WaveCtrl> = unsafe { lib.get(b"waveInClose\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
 
+    let device_id = device
+        .and_then(|wanted| list_input_devices().into_iter().position(|n| n == wanted))
+        .map(|i| i as u32)
+        .unwrap_or(u32::MAX);
+
     let fmt = WaveFormatEx {
         format_tag: 1,
         channels: 1,
@@ -137,7 +221,7 @@ fn record_loop(stop: &AtomicBool, meter: &AtomicU32) -> Result<Vec<f32>, CoreErr
         cb_size: 0,
     };
     let mut dev: *mut c_void = std::ptr::null_mut();
-    if unsafe { open(&mut dev, u32::MAX, &fmt, 0, 0, 0) } != 0 {
+    if unsafe { open(&mut dev, device_id, &fmt, 0, 0, 0) } != 0 {
         return Err(CoreError::Io("waveInOpen failed".into()));
     }
     let mut pcm = vec![0i16; 480];
@@ -175,7 +259,16 @@ fn record_loop(stop: &AtomicBool, meter: &AtomicU32) -> Result<Vec<f32>, CoreErr
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn record_loop(stop: &AtomicBool, _meter: &AtomicU32) -> Result<Vec<f32>, CoreError> {
+pub fn list_input_devices() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn record_loop(
+    stop: &AtomicBool,
+    _meter: &AtomicU32,
+    _device: Option<&str>,
+) -> Result<Vec<f32>, CoreError> {
     while !stop.load(Ordering::Acquire) {
         std::thread::sleep(std::time::Duration::from_millis(30));
     }
