@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Dictator
+Comment=Local-first AI assistant and voice dictation
+Exec=dictator-desktop
+Icon=dictator-desktop
+Terminal=false
+Categories=Utility;Office;
+Keywords=AI;Dictation;Voice;Whisper;Ollama;Assistant;
+StartupNotify=true
+StartupWMClass=dictator-desktop
