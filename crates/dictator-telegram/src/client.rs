@@ -131,6 +131,77 @@ impl TelegramBotClient {
         Ok(())
     }
 
+    pub async fn send_chat_action(&self, chat_id: i64, action: &str) -> Result<(), CoreError> {
+        let payload = serde_json::json!({ "chat_id": chat_id, "action": action });
+        let _ = self.http.post(self.endpoint("sendChatAction")).json(&payload).send().await;
+        Ok(())
+    }
+
+    pub async fn send_document(
+        &self,
+        chat_id: i64,
+        filename: &str,
+        bytes: Vec<u8>,
+        caption: Option<&str>,
+    ) -> Result<i64, CoreError> {
+        let part = reqwest::multipart::Part::bytes(bytes).file_name(filename.to_string());
+        let mut form = reqwest::multipart::Form::new()
+            .text("chat_id", chat_id.to_string())
+            .part("document", part);
+        if let Some(cap) = caption
+            && !cap.trim().is_empty()
+        {
+            form = form.text("caption", cap.to_string());
+        }
+        let raw: ApiResponse<serde_json::Value> = self
+            .http
+            .post(self.endpoint("sendDocument"))
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|_| CoreError::Io("telegram sendDocument failed".into()))?
+            .json()
+            .await
+            .map_err(|_| CoreError::Io("invalid telegram sendDocument response".into()))?;
+        if !raw.ok {
+            return Err(CoreError::Permission(raw.description.unwrap_or_else(|| "sendDocument rejected".into())));
+        }
+        Ok(raw.result.and_then(|v| v["message_id"].as_i64()).unwrap_or(0))
+    }
+
+    pub async fn download_file(&self, file_id: &str) -> Result<Vec<u8>, CoreError> {
+        let raw: ApiResponse<serde_json::Value> = self
+            .http
+            .get(self.endpoint("getFile"))
+            .query(&[("file_id", file_id)])
+            .send()
+            .await
+            .map_err(|_| CoreError::Io("telegram getFile failed".into()))?
+            .json()
+            .await
+            .map_err(|_| CoreError::Io("invalid getFile response".into()))?;
+        if !raw.ok {
+            return Err(CoreError::Permission(raw.description.unwrap_or_else(|| "getFile rejected".into())));
+        }
+        let path = raw
+            .result
+            .as_ref()
+            .and_then(|r| r["file_path"].as_str())
+            .ok_or_else(|| CoreError::Io("missing telegram file_path".into()))?;
+        let url = format!("https://api.telegram.org/file/bot{}/{path}", self.token.as_str());
+        let resp = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| CoreError::Io("telegram file download failed".into()))?;
+        let bytes = resp.bytes().await.map_err(|_| CoreError::Io("telegram file read failed".into()))?;
+        if bytes.len() as u64 > crate::rules::MAX_FILE_BYTES {
+            return Err(CoreError::Permission("telegram file exceeds 20 MiB limit".into()));
+        }
+        Ok(bytes.to_vec())
+    }
+
     async fn post_message_call(&self, method: &str, payload: serde_json::Value) -> Result<i64, CoreError> {
         let raw: ApiResponse<serde_json::Value> = self
             .http
@@ -174,6 +245,11 @@ fn parse_update(update_id: i64, item: &serde_json::Value) -> Option<BotUpdate> {
         is_via_bot: msg.get("via_bot").is_some(),
         is_business: msg.get("business_connection_id").is_some(),
         text: msg["text"].as_str().or_else(|| msg["caption"].as_str()).unwrap_or("").to_string(),
+        voice_file_id: msg
+            .get("voice")
+            .or_else(|| msg.get("audio"))
+            .and_then(|v| v["file_id"].as_str())
+            .map(str::to_string),
         sender_name: from["first_name"].as_str().unwrap_or("").to_string(),
         username: from["username"].as_str().map(str::to_string),
     }))

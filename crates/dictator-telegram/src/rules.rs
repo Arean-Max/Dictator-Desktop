@@ -18,6 +18,7 @@ pub struct BotMessageMeta {
     pub is_via_bot: bool,
     pub is_business: bool,
     pub text: String,
+    pub voice_file_id: Option<String>,
     pub sender_name: String,
     pub username: Option<String>,
 }
@@ -26,6 +27,7 @@ pub struct BotMessageMeta {
 pub enum IntakeDecision {
     PairAttempt(String),
     OwnerText(String),
+    OwnerVoice(String),
     Ignore,
 }
 
@@ -41,7 +43,13 @@ pub fn classify_intake(msg: &BotMessageMeta, owner: Option<&BotOwner>) -> Intake
     }
     match owner {
         Some(paired) if paired.user_id == msg.sender_id && paired.chat_id == msg.chat_id => {
-            IntakeDecision::OwnerText(msg.text.clone())
+            if let Some(fid) = &msg.voice_file_id
+                && msg.text.trim().is_empty()
+            {
+                IntakeDecision::OwnerVoice(fid.clone())
+            } else {
+                IntakeDecision::OwnerText(msg.text.clone())
+            }
         }
         _ => IntakeDecision::Ignore,
     }

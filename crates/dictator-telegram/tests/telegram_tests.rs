@@ -25,6 +25,7 @@ fn pairing_and_intake_enforce_strict_owner_isolation() {
         is_via_bot: false,
         is_business: false,
         text: "status".into(),
+        voice_file_id: None,
         sender_name: "Alex".into(),
         username: None,
     };
