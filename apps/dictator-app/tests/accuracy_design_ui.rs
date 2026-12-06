@@ -13,6 +13,7 @@ use dictator_app::build_app_icon;
 use dictator_app::dot_scope_view::paint_dot_scope;
 use dictator_app::fonts;
 use dictator_app::icons::{draw_icon, IconKind};
+use dictator_app::search::match_feature_titles;
 use dictator_app::section::{search_sections, Section};
 use dictator_app::state::{AppState, ModalState, ModelTargetSlot};
 use dictator_app::svg_path::{
@@ -440,6 +441,15 @@ fn sidebar_sections_search_and_l10n_accuracy() {
             "search({query:?}) should find {expected:?}"
         );
     }
+
+    let openai_ru = match_feature_titles("openai", UiLanguage::Ru);
+    assert!(openai_ru.iter().any(|t| t.contains("Подключить OpenAI")));
+    assert!(openai_ru.iter().any(|t| t.contains("OPENAI_API_KEY")));
+    let openai_en = match_feature_titles("openai", UiLanguage::En);
+    assert!(openai_en.iter().any(|t| t.contains("Connect OpenAI")));
+    assert!(match_feature_titles("тёмная", UiLanguage::Ru).iter().any(|t| t.contains("Тема")));
+    assert!(match_feature_titles("dictation alt", UiLanguage::En).len() >= 1);
+    assert!(match_feature_titles("nonexistent_feature_xyz", UiLanguage::Ru).is_empty());
 }
 
 #[test]
@@ -484,6 +494,10 @@ fn all_pages_themes_languages_and_overlays_render_cleanly() {
                 app.state.section = sec;
                 let anchor = if lang == UiLanguage::Ru { anchor_ru } else { anchor_en };
                 let out = render_frame(&ctx, &mut app, LayoutMetrics::WINDOW_WIDTH, LayoutMetrics::WINDOW_HEIGHT);
+                assert!(
+                    !ctx.global_style().interaction.selectable_labels,
+                    "UI labels must stay non-selectable (no accidental text highlight)"
+                );
                 let mut texts = Vec::new();
                 let mut bounds = Vec::new();
                 let mut fills = Vec::new();
@@ -643,12 +657,34 @@ fn all_pages_themes_languages_and_overlays_render_cleanly() {
     }
     app.state.status_panel_open = false;
 
+    app.state.search_query = "openai".into();
+    let oa_out = render_frame(&ctx, &mut app, 980.0, 680.0);
+    let mut oat = Vec::new();
+    b.clear();
+    f.clear();
+    collect_texts_and_bounds(&oa_out.shapes, &mut oat, &mut b, &mut f);
+    assert!(oat.iter().any(|t| t.contains("Поиск по функциям")));
+    assert!(oat.iter().any(|t| t.contains("Подключить OpenAI")));
+    assert!(oat.iter().any(|t| t.contains("Подключить")));
+    assert!(oat.iter().any(|t| t.contains("OPENAI_API_KEY")));
+    assert!(oat.iter().any(|t| t == "Главная"), "Sidebar navigation must remain visible during feature search");
+
+    app.state.search_query = "тёмная".into();
+    let th_out = render_frame(&ctx, &mut app, 980.0, 680.0);
+    let mut tht = Vec::new();
+    b.clear();
+    f.clear();
+    collect_texts_and_bounds(&th_out.shapes, &mut tht, &mut b, &mut f);
+    assert!(tht.iter().any(|t| t.contains("Тема оформления")));
+    assert!(tht.iter().any(|t| t.contains("Тёмная")));
+
     app.state.search_query = "telegram".into();
     let sr_out = render_frame(&ctx, &mut app, 980.0, 680.0);
     let mut srt = Vec::new();
     b.clear();
     f.clear();
     collect_texts_and_bounds(&sr_out.shapes, &mut srt, &mut b, &mut f);
+    assert!(srt.iter().any(|t| t.contains("Telegram-бот")));
     assert!(srt.iter().any(|t| t == "Telegram"));
     app.state.search_query.clear();
 
