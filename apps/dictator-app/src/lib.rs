@@ -35,11 +35,35 @@ pub fn run() -> eframe::Result<()> {
             .with_icon(std::sync::Arc::new(build_app_icon())),
         ..Default::default()
     };
-    eframe::run_native(
+    let res = eframe::run_native(
         "Dictator",
         options,
         Box::new(|cc| Ok(Box::new(DictatorApp::new(cc)))),
-    )
+    );
+    #[cfg(target_os = "linux")]
+    if res.is_err() && std::env::var_os("DICTATOR_GL_FALLBACK").is_none() {
+        reexec_software_gl();
+    }
+    res
+}
+
+#[cfg(target_os = "linux")]
+fn reexec_software_gl() {
+    use std::os::unix::process::CommandExt;
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(std::env::args_os().skip(1))
+            .env("DICTATOR_GL_FALLBACK", "1")
+            .env("LIBGL_ALWAYS_SOFTWARE", "1")
+            .env("__GLX_VENDOR_LIBRARY_NAME", "mesa");
+        if std::path::Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json").exists() {
+            cmd.env(
+                "__EGL_VENDOR_LIBRARY_FILENAMES",
+                "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+            );
+        }
+        let _ = cmd.exec();
+    }
 }
 
 pub fn build_app_icon() -> egui::IconData {
