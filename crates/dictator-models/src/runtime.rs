@@ -70,15 +70,31 @@ impl LocalLlamaServer {
     }
 
     pub fn ensure_started(&mut self, model_path: &Path, port: u16) -> Result<(), CoreError> {
+        self.ensure_started_with_bin(model_path, port, None)
+    }
+
+    pub fn ensure_started_with_bin(
+        &mut self,
+        model_path: &Path,
+        port: u16,
+        binary: Option<&Path>,
+    ) -> Result<(), CoreError> {
         let model_key = model_path.to_string_lossy().into_owned();
         if self.active_model.as_deref() == Some(&model_key) && self.is_running() {
             self.last_used = Instant::now();
             return Ok(());
         }
         self.stop();
-        let child = Command::new("llama-server")
-            .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--ctx-size", "4096", "-m", &model_key])
-            .kill_on_drop(true)
+        let prog = binary.unwrap_or_else(|| Path::new("llama-server"));
+        let mut cmd = Command::new(prog);
+        cmd.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--ctx-size", "4096", "-m", &model_key])
+            .kill_on_drop(true);
+        if let Some(parent) = prog.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            cmd.env("LD_LIBRARY_PATH", parent);
+        }
+        let child = cmd
             .spawn()
             .map_err(|e| CoreError::Io(format!("failed to start llama-server: {e}")))?;
         self.child = Some(child);

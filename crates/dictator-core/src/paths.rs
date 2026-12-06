@@ -44,6 +44,30 @@ impl AppPaths {
         self.data_dir.join("state.db")
     }
 
+    pub fn bin_dir(&self) -> PathBuf {
+        self.data_dir.join("bin")
+    }
+
+    pub fn find_binary(&self, names: &[&str]) -> Option<PathBuf> {
+        let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
+        for name in names {
+            let local = self.bin_dir().join(format!("{name}{exe_suffix}"));
+            if local.is_file() {
+                return Some(local);
+            }
+        }
+        let path_var = std::env::var_os("PATH")?;
+        for dir in std::env::split_paths(&path_var) {
+            for name in names {
+                let candidate = dir.join(format!("{name}{exe_suffix}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+
     pub fn ipc_endpoint(&self) -> String {
         #[cfg(windows)]
         {
@@ -56,7 +80,8 @@ impl AppPaths {
     }
 
     pub fn ensure_dirs(&self) -> Result<(), CoreError> {
-        for dir in [&self.config_dir, &self.data_dir, &self.cache_dir, &self.models_dir] {
+        let bin = self.bin_dir();
+        for dir in [&self.config_dir, &self.data_dir, &self.cache_dir, &self.models_dir, &bin] {
             ensure_private_dir(dir)?;
         }
         Ok(())
