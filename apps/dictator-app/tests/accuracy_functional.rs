@@ -13,7 +13,9 @@ use dictator_guard::ssrf::{is_local_ai_endpoint, validate_public_url};
 use dictator_ipc::{handle_mcp_request, send_ipc, IpcRequest, IpcResponse};
 use dictator_models::{curated_presets, estimate_ram_mb, validate_repo_id, ModelProvider};
 use dictator_proxy::{start_proxy, ProxyPolicy, ProxyState, UpstreamTarget};
-use dictator_sandbox::{open_https_url, run_sandboxed, MemoryStore, SandboxBackend, SandboxSpec};
+use dictator_sandbox::{
+    detect_backend, open_https_url, run_sandboxed, MemoryStore, SandboxBackend, SandboxSpec,
+};
 use dictator_telegram::{
     classify_intake, safe_attachment_name, BotMessageMeta, BotOwner, BotPairing, IntakeDecision,
     PairingOutcome,
@@ -32,6 +34,7 @@ use dictator_app::agent::{agent_tool_definitions, resume_agent_turn, run_agent_t
 use dictator_app::desktop_os::{
     dictation_paste_status, HotkeyKeyState, HotkeySpec, HotkeyTracker,
 };
+use dictator_app::engines::select_platform_asset;
 use dictator_app::section::Section;
 use dictator_app::state::{AppEvent, AppState};
 use dictator_app::tray::format_autostart_entry;
@@ -403,6 +406,27 @@ async fn ssrf_sandbox_and_telegram_safety_guards() {
     assert_eq!(out.exit_code, 0);
     assert!(out.stdout.contains("acc_ok"));
 
+    let detected_out = run_sandboxed(
+        detect_backend(),
+        &SandboxSpec {
+            program: if cfg!(windows) { "cmd".into() } else { "/usr/bin/sh".into() },
+            args: if cfg!(windows) {
+                vec!["/C".into(), "echo detected_ok".into()]
+            } else {
+                vec!["-c".into(), "echo detected_ok".into()]
+            },
+            workspace: tmp.root.clone(),
+            internet_access: false,
+            memory_mb: 256,
+            timeout_secs: 10,
+            env: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(detected_out.exit_code, 0);
+    assert!(detected_out.stdout.contains("detected_ok"));
+
     let mut pairing = BotPairing::default();
     let code = pairing.begin(100);
     assert_eq!(pairing.attempt("WRONG", 1, 101), PairingOutcome::Malformed);
@@ -605,4 +629,46 @@ fn ipc_state_sync_and_provider_presets_accuracy() {
     if let Some(h) = state.ipc_handle.take() {
         h.abort();
     }
+
+    let whisper_assets = vec![
+        serde_json::json!({"name": "whisper-v1.9.2-xcframework.zip"}),
+        serde_json::json!({"name": "whisper-bin-ubuntu-arm64.tar.gz"}),
+        serde_json::json!({"name": "whisper-bin-ubuntu-x64.tar.gz"}),
+        serde_json::json!({"name": "whisper-bin-win-cuda-12.4.0-x64.zip"}),
+        serde_json::json!({"name": "whisper-bin-Win32.zip"}),
+        serde_json::json!({"name": "whisper-bin-x64.zip"}),
+        serde_json::json!({"name": "whisper-blas-bin-x64.zip"}),
+    ];
+    assert_eq!(
+        select_platform_asset(&whisper_assets, "whisper-cli", true).unwrap()["name"],
+        "whisper-bin-x64.zip"
+    );
+    assert_eq!(
+        select_platform_asset(&whisper_assets, "whisper-cli", false).unwrap()["name"],
+        "whisper-bin-ubuntu-x64.tar.gz"
+    );
+
+    let llama_assets = vec![
+        serde_json::json!({"name": "cudart-llama-b13035-bin-ubuntu-cuda-13.5-x64.tar.gz"}),
+        serde_json::json!({"name": "llama-b13035-bin-ubuntu-vulkan-x64.tar.gz"}),
+        serde_json::json!({"name": "llama-b13035-bin-ubuntu-x64.tar.gz"}),
+        serde_json::json!({"name": "llama-b13035-bin-win-cpu-x64.zip"}),
+        serde_json::json!({"name": "llama-b13035-bin-win-cuda-13.5-x64.zip"}),
+        serde_json::json!({"name": "llama-b13035-ui.tar.gz"}),
+    ];
+    assert_eq!(
+        select_platform_asset(&llama_assets, "llama-server", true).unwrap()["name"],
+        "llama-b13035-bin-win-cpu-x64.zip"
+    );
+    assert_eq!(
+        select_platform_asset(&llama_assets, "llama-server", false).unwrap()["name"],
+        "llama-b13035-bin-ubuntu-x64.tar.gz"
+    );
+
+    let tmp_speech = TempDir::new("speech-auto");
+    let paths_speech = tmp_speech.paths();
+    let ggml_file = paths_speech.models_dir.join("ggml-tiny.bin");
+    std::fs::write(&ggml_file, vec![0u8; 256]).unwrap();
+    let speech_state = AppState::bootstrap_with(paths_speech, false);
+    assert_eq!(speech_state.resolve_whisper_model_path(), ggml_file);
 }
