@@ -6,7 +6,7 @@ use eframe::egui::{
 
 use crate::icons::{draw_icon, IconKind};
 use crate::l10n::tr;
-use crate::section::{search_sections, Section};
+use crate::section::Section;
 use crate::state::AppState;
 use crate::theme::MonoTheme;
 
@@ -32,11 +32,7 @@ pub fn draw_sidebar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             egui::ScrollArea::vertical()
                 .max_height(list_height)
                 .show(ui, |ui| {
-                    if !state.search_query.trim().is_empty() {
-                        draw_search_results(ui, theme, state);
-                    } else {
-                        draw_grouped_sections(ui, theme, state);
-                    }
+                    draw_grouped_sections(ui, theme, state);
                 });
             ui.add_space(6.0);
             draw_status_trigger(ui, theme, state);
@@ -110,28 +106,6 @@ fn draw_search_bar(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         });
 }
 
-fn draw_search_results(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
-    let lang = state.config.language;
-    let matches = search_sections(&state.search_query, lang);
-    if matches.is_empty() {
-        ui.add_space(16.0);
-        ui.vertical_centered(|ui| {
-            ui.label(
-                RichText::new(tr(lang, "Ничего не найдено", "No matching settings"))
-                    .size(12.0)
-                    .color(theme.muted),
-            );
-        });
-        return;
-    }
-    for (sec, _) in matches {
-        if sidebar_row(ui, theme, state, sec, state.section == sec, section_badge(state, theme, sec)) {
-            state.section = sec;
-            state.search_query.clear();
-        }
-    }
-}
-
 fn draw_grouped_sections(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
     for (label, sections) in Section::groups() {
@@ -146,6 +120,7 @@ fn draw_grouped_sections(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         for &sec in *sections {
             if sidebar_row(ui, theme, state, sec, state.section == sec, section_badge(state, theme, sec)) {
                 state.section = sec;
+                state.search_query.clear();
             }
         }
     }

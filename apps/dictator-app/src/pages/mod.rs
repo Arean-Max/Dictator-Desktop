@@ -28,6 +28,11 @@ pub fn draw_active_page(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 page_column(ui, LayoutMetrics::CONTENT_WIDTH, |ui| {
                     draw_banner(ui, theme, state);
+                    if !state.search_query.trim().is_empty() {
+                        crate::search::draw(ui, theme, state);
+                        ui.add_space(28.0);
+                        return;
+                    }
                     match state.section {
                         Section::Home => home::draw(ui, theme, state),
                         Section::Dictation => dictation::draw(ui, theme, state),

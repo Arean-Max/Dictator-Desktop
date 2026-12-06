@@ -8,6 +8,7 @@ pub mod icons;
 pub mod l10n;
 pub mod modals;
 pub mod pages;
+pub mod search;
 pub mod section;
 pub mod sidebar;
 pub mod state;
