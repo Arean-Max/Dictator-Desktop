@@ -203,6 +203,7 @@ fn record_loop(
     let add: libloading::Symbol<WaveHdrFn> = unsafe { lib.get(b"waveInAddBuffer\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
     let unprep: libloading::Symbol<WaveHdrFn> = unsafe { lib.get(b"waveInUnprepareHeader\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
     let start: libloading::Symbol<WaveCtrl> = unsafe { lib.get(b"waveInStart\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
+    let reset: libloading::Symbol<WaveCtrl> = unsafe { lib.get(b"waveInReset\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
     let stop_fn: libloading::Symbol<WaveCtrl> = unsafe { lib.get(b"waveInStop\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
     let close: libloading::Symbol<WaveCtrl> = unsafe { lib.get(b"waveInClose\0") }.map_err(|e| CoreError::Io(e.to_string()))?;
 
@@ -224,36 +225,71 @@ fn record_loop(
     if unsafe { open(&mut dev, device_id, &fmt, 0, 0, 0) } != 0 {
         return Err(CoreError::Io("waveInOpen failed".into()));
     }
-    let mut pcm = vec![0i16; 480];
-    let mut hdr = WaveHdr {
-        data: pcm.as_mut_ptr().cast(),
-        buffer_len: 960,
-        bytes_recorded: 0,
-        user: 0,
-        flags: 0,
-        loops: 0,
-        next: std::ptr::null_mut(),
-        reserved: 0,
-    };
+    let mut bufs = [vec![0i16; 480], vec![0i16; 480]];
+    let mut hdrs = [
+        WaveHdr {
+            data: bufs[0].as_mut_ptr().cast(),
+            buffer_len: 960,
+            bytes_recorded: 0,
+            user: 0,
+            flags: 0,
+            loops: 0,
+            next: std::ptr::null_mut(),
+            reserved: 0,
+        },
+        WaveHdr {
+            data: bufs[1].as_mut_ptr().cast(),
+            buffer_len: 960,
+            bytes_recorded: 0,
+            user: 0,
+            flags: 0,
+            loops: 0,
+            next: std::ptr::null_mut(),
+            reserved: 0,
+        },
+    ];
     let hdr_size = std::mem::size_of::<WaveHdr>() as u32;
+    for i in 0..2 {
+        if unsafe { prep(dev, &mut hdrs[i], hdr_size) } != 0
+            || unsafe { add(dev, &mut hdrs[i], hdr_size) } != 0
+        {
+            let _ = unsafe { reset(dev) };
+            let _ = unsafe { close(dev) };
+            return Err(CoreError::Io("waveInPrepareHeader failed".into()));
+        }
+    }
     let mut samples = Vec::with_capacity(SAMPLE_RATE as usize * 4);
     let _ = unsafe { start(dev) };
+    let mut slot = 0usize;
     while !stop.load(Ordering::Acquire) && samples.len() < MAX_RECORD_SAMPLES {
-        hdr.flags = 0;
-        hdr.bytes_recorded = 0;
-        if unsafe { prep(dev, &mut hdr, hdr_size) } != 0 || unsafe { add(dev, &mut hdr, hdr_size) } != 0 {
-            break;
-        }
-        while (hdr.flags & 1) == 0 && !stop.load(Ordering::Acquire) {
+        while (hdrs[slot].flags & 1) == 0 && !stop.load(Ordering::Acquire) {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let _ = unsafe { unprep(dev, &mut hdr, hdr_size) };
-        let count = (hdr.bytes_recorded as usize / 2).min(pcm.len());
-        let floats: Vec<f32> = pcm[..count].iter().map(|&s| f32::from(s) / 32768.0).collect();
-        update_meter(meter, &floats);
-        samples.extend_from_slice(&floats);
+        if (hdrs[slot].flags & 1) != 0 {
+            let count = (hdrs[slot].bytes_recorded as usize / 2).min(bufs[slot].len());
+            if count > 0 {
+                let floats: Vec<f32> = bufs[slot][..count]
+                    .iter()
+                    .map(|&s| f32::from(s) / 32768.0)
+                    .collect();
+                update_meter(meter, &floats);
+                samples.extend_from_slice(&floats);
+            }
+            if !stop.load(Ordering::Acquire) {
+                hdrs[slot].flags &= !1;
+                hdrs[slot].bytes_recorded = 0;
+                if unsafe { add(dev, &mut hdrs[slot], hdr_size) } != 0 {
+                    break;
+                }
+            }
+        }
+        slot = 1 - slot;
     }
     let _ = unsafe { stop_fn(dev) };
+    let _ = unsafe { reset(dev) };
+    for i in 0..2 {
+        let _ = unsafe { unprep(dev, &mut hdrs[i], hdr_size) };
+    }
     let _ = unsafe { close(dev) };
     Ok(samples)
 }
