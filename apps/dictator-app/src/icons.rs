@@ -1,6 +1,9 @@
-use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Painter, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Sense, Stroke, Vec2};
 
-use crate::svg_path::{draw_svg_path, SVG_GITHUB, SVG_LINEAR, SVG_NOTION};
+use crate::svg_path::{
+    draw_svg_path, SVG_CLOUDFLARE, SVG_DISCORD, SVG_FIGMA, SVG_GITHUB, SVG_GMAIL, SVG_LINEAR,
+    SVG_NOTION, SVG_SUPABASE, SVG_TODOIST, SVG_VERCEL,
+};
 use crate::theme::MonoTheme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +19,7 @@ pub enum IconKind {
     System,
     Secrets,
     Privacy,
+    Updates,
     Activity,
     Search,
     Power,
@@ -41,6 +45,13 @@ pub enum IconKind {
     GitHub,
     Notion,
     Linear,
+    Figma,
+    Discord,
+    Vercel,
+    Supabase,
+    Gmail,
+    Cloudflare,
+    Todoist,
 }
 
 pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) {
@@ -157,6 +168,12 @@ pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) 
             ];
             painter.add(egui::Shape::closed_line(pts, stroke));
             painter.circle_filled(c, s * 0.14, color);
+        }
+        IconKind::Updates => {
+            painter.circle_stroke(c, s * 0.54, stroke);
+            painter.line_segment([pos2(c.x, c.y - s * 0.30), pos2(c.x, c.y + s * 0.28)], stroke);
+            painter.line_segment([pos2(c.x - s * 0.22, c.y + s * 0.08), pos2(c.x, c.y + s * 0.30)], stroke);
+            painter.line_segment([pos2(c.x + s * 0.22, c.y + s * 0.08), pos2(c.x, c.y + s * 0.30)], stroke);
         }
         IconKind::Activity => {
             let pts = vec![
@@ -349,15 +366,43 @@ pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) 
             ];
             painter.add(egui::Shape::line(smile, stroke));
         }
-        IconKind::GitHub => draw_svg_path(painter, rect.shrink(1.0), SVG_GITHUB, color),
-        IconKind::Notion => draw_svg_path(painter, rect.shrink(1.0), SVG_NOTION, color),
-        IconKind::Linear => draw_svg_path(painter, rect.shrink(1.0), SVG_LINEAR, color),
+        IconKind::GitHub => draw_svg_path(painter, rect.shrink(0.25), SVG_GITHUB, color),
+        IconKind::Notion => draw_svg_path(painter, rect.shrink(0.25), SVG_NOTION, color),
+        IconKind::Linear => draw_svg_path(painter, rect.shrink(0.25), SVG_LINEAR, color),
+        IconKind::Figma => draw_svg_path(painter, rect.shrink(0.25), SVG_FIGMA, color),
+        IconKind::Discord => draw_svg_path(painter, rect.shrink(0.25), SVG_DISCORD, color),
+        IconKind::Vercel => draw_svg_path(painter, rect.shrink(0.25), SVG_VERCEL, color),
+        IconKind::Supabase => draw_svg_path(painter, rect.shrink(0.25), SVG_SUPABASE, color),
+        IconKind::Gmail => draw_svg_path(painter, rect.shrink(0.25), SVG_GMAIL, color),
+        IconKind::Cloudflare => draw_svg_path(painter, rect.shrink(0.25), SVG_CLOUDFLARE, color),
+        IconKind::Todoist => draw_svg_path(painter, rect.shrink(0.25), SVG_TODOIST, color),
     }
+}
+
+pub fn paint_neural_orb_interactive(
+    ui: &mut egui::Ui,
+    theme: MonoTheme,
+    time: f32,
+    active: bool,
+    spin_offset: &mut f32,
+) -> egui::Response {
+    let size = Vec2::splat(78.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if resp.dragged() {
+        *spin_offset += resp.drag_delta().x * 0.025 + resp.drag_delta().y * 0.012;
+    }
+    paint_orb_at(ui, rect, theme, time + *spin_offset, active);
+    resp
 }
 
 pub fn paint_neural_orb(ui: &mut egui::Ui, theme: MonoTheme, time: f32, active: bool) {
     let size = Vec2::splat(78.0);
-    let (rect, _resp) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    paint_orb_at(ui, rect, theme, time, active);
+}
+
+fn paint_orb_at(ui: &mut egui::Ui, rect: Rect, theme: MonoTheme, time: f32, active: bool) {
     let center = rect.center();
     let max_r = 28.0;
     let count = 210usize;

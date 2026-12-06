@@ -8,7 +8,7 @@ use crate::state::AppState;
 use crate::theme::MonoTheme;
 use crate::widgets::{
     bold_text, caption, card, choice_tabs, inset_divider, keycap_badge, mono_switch, page_header,
-    pill_button, reg_text, setting_row,
+    pill_button, primary_pill_button, reg_text, setting_row,
 };
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -83,21 +83,72 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 choice_tabs(ui, theme, &side_labels, &mut state.dictation_side);
             },
         );
-    });
+        inset_divider(ui, theme, 36.0);
 
-    caption(ui, theme, tr(lang, "После диктовки", "After dictation"));
-    card(ui, theme, |ui| {
+        let mode_labels = match lang {
+            dictator_core::UiLanguage::Ru => ["Удерживать", "Нажать"],
+            dictator_core::UiLanguage::En => ["Hold", "Toggle"],
+        };
+        let mut mode_idx = usize::from(state.config.dictation_toggle_mode);
         setting_row(
             ui,
             theme,
-            Some(IconKind::Wand),
-            tr(lang, "Обработка с ИИ", "Clean up with AI"),
-            Some(tr(lang, "Исправляет ошибки диктовки, сохраняя ваши слова", "Fixes punctuation and phrasing while keeping your words")),
+            Some(IconKind::Bolt),
+            tr(lang, "Режим сочетания", "Shortcut mode"),
+            Some(if state.config.dictation_toggle_mode {
+                tr(lang, "Нажмите один раз для старта и ещё раз для остановки", "Press once to start and again to finish")
+            } else {
+                tr(lang, "Удерживайте во время речи и отпустите", "Hold while speaking and release")
+            }),
             |ui| {
-                mono_switch(ui, theme, &mut state.dictation_ai_cleanup, true);
+                if choice_tabs(ui, theme, &mode_labels, &mut mode_idx) {
+                    state.config.dictation_toggle_mode = mode_idx == 1;
+                }
+            },
+        );
+    });
+
+    caption(ui, theme, tr(lang, "Речь и движок", "Speech Engine"));
+    card(ui, theme, |ui| {
+        let langs = ["auto", "ru", "en"];
+        let lang_labels = [tr(lang, "Авто", "Auto"), "RU", "EN"];
+        let mut lang_idx = langs
+            .iter()
+            .position(|l| *l == state.config.speech_language)
+            .unwrap_or(0);
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Dictation),
+            tr(lang, "Язык диктовки", "Dictation language"),
+            Some(tr(lang, "Локальное распознавание речи Whisper", "Local offline Whisper recognition")),
+            |ui| {
+                if choice_tabs(ui, theme, &lang_labels, &mut lang_idx) {
+                    state.config.speech_language = langs[lang_idx].into();
+                }
             },
         );
         inset_divider(ui, theme, 36.0);
+
+        if !state.binary_available("whisper-cli") {
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Terminal),
+                tr(lang, "Движок whisper-cli", "whisper-cli Engine"),
+                Some(tr(
+                    lang,
+                    "Не установлен. Установите для офлайн-диктовки на ПК",
+                    "Not installed yet. Required for offline Whisper transcription",
+                )),
+                |ui| {
+                    if primary_pill_button(ui, theme, tr(lang, "Установить", "Install"), true).clicked() {
+                        state.install_runtime_engine("whisper-cli");
+                    }
+                },
+            );
+            inset_divider(ui, theme, 36.0);
+        }
 
         let speech_models: Vec<_> = state.local_models.iter().filter(|m| m.is_speech).cloned().collect();
         if speech_models.is_empty() {
@@ -106,11 +157,18 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 theme,
                 Some(IconKind::Model),
                 tr(lang, "Локальная модель Whisper", "Offline Whisper Model"),
-                Some(tr(lang, "Не установлена. Скачайте Whisper Tiny (~220 МБ ОЗУ) в Моделях", "Not downloaded yet. Pull Whisper Tiny in Models")),
+                Some(tr(lang, "Не установлена. Скачайте Whisper Tiny (~220 МБ ОЗУ)", "Not downloaded yet. Pull Whisper Tiny (~220 MB RAM)")),
                 |ui| {
-                    if pill_button(ui, theme, tr(lang, "Скачать", "Download"), false, true).clicked() {
-                        state.model_show_add = true;
-                        state.section = Section::Model;
+                    let busy = state.hf_download.is_some();
+                    if primary_pill_button(ui, theme, tr(lang, "Скачать Tiny", "Pull Tiny"), !busy).clicked() {
+                        state.download_hf_file(
+                            "ggerganov/whisper.cpp".into(),
+                            dictator_models::HfModelFile {
+                                rfilename: "ggml-tiny.bin".into(),
+                                size: Some(77_691_713),
+                                sha256: None,
+                            },
+                        );
                     }
                 },
             );
@@ -138,6 +196,64 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     },
                 );
             }
+        }
+    });
+
+    caption(ui, theme, tr(lang, "После диктовки", "After dictation"));
+    card(ui, theme, |ui| {
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Wand),
+            tr(lang, "Обработка с ИИ", "Clean up with AI"),
+            Some(tr(lang, "Исправляет ошибки диктовки, сохраняя ваши слова", "Fixes punctuation and phrasing while keeping your words")),
+            |ui| {
+                mono_switch(ui, theme, &mut state.dictation_ai_cleanup, true);
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::System),
+            tr(lang, "Ещё настройки", "More options"),
+            Some(tr(lang, "Буфер обмена и режим автовставки", "Clipboard restoration and paste mode")),
+            |ui| {
+                let lbl = if state.dictation_more_open {
+                    tr(lang, "Скрыть", "Hide")
+                } else {
+                    tr(lang, "Открыть", "Show")
+                };
+                if pill_button(ui, theme, lbl, false, true).clicked() {
+                    state.dictation_more_open = !state.dictation_more_open;
+                }
+            },
+        );
+
+        if state.dictation_more_open {
+            inset_divider(ui, theme, 36.0);
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Tray),
+                tr(lang, "Восстанавливать буфер после вставки", "Restore clipboard after pasting"),
+                Some(tr(lang, "Возвращает скопированный вами текст после автовставки", "Restores previous clipboard content right after pasting")),
+                |ui| {
+                    mono_switch(ui, theme, &mut state.config.dictation_restore_clipboard, true);
+                },
+            );
+            inset_divider(ui, theme, 36.0);
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Secrets),
+                tr(lang, "Только копировать (не вставлять)", "Copy instead of pasting"),
+                Some(tr(lang, "Текст попадает в буфер обмена без имитации Ctrl+V", "Writes to clipboard without simulating paste keystrokes")),
+                |ui| {
+                    mono_switch(ui, theme, &mut state.config.dictation_copy_only, true);
+                },
+            );
         }
     });
 

@@ -15,6 +15,7 @@ pub enum Section {
     System,
     Secrets,
     Privacy,
+    Updates,
     Activity,
     Chat,
 }
@@ -32,6 +33,7 @@ impl Section {
             Self::System => system_title(),
             Self::Secrets => tr(lang, "Секреты", "Secrets"),
             Self::Privacy => tr(lang, "Приватность", "Privacy"),
+            Self::Updates => tr(lang, "Обновления", "Updates"),
             Self::Activity => tr(lang, "Активность", "Activity"),
             Self::Chat => tr(lang, "Ассистент", "Assistant"),
         }
@@ -50,6 +52,7 @@ impl Section {
             Self::System => IconKind::System,
             Self::Secrets => IconKind::Secrets,
             Self::Privacy => IconKind::Privacy,
+            Self::Updates => IconKind::Updates,
             Self::Activity => IconKind::Activity,
         }
     }
@@ -66,6 +69,7 @@ impl Section {
             "system" | "mac" | "linux" | "windows" => Some(Self::System),
             "secrets" => Some(Self::Secrets),
             "privacy" => Some(Self::Privacy),
+            "updates" => Some(Self::Updates),
             "activity" => Some(Self::Activity),
             "chat" | "assistant" => Some(Self::Chat),
             _ => None,
@@ -77,6 +81,7 @@ impl Section {
             (None, &[Section::Home, Section::Dictation]),
             (Some(("Агент", "Agent")), &[Section::Model, Section::Computer, Section::Plugins, Section::Memory]),
             (Some(("Разрешения", "Permissions")), &[Section::Telegram, Section::System, Section::Secrets]),
+            (Some(("Другое", "Other")), &[Section::Updates, Section::Privacy]),
         ]
     }
 }
@@ -106,6 +111,7 @@ pub fn search_sections(query: &str, lang: UiLanguage) -> Vec<(Section, &'static 
         (Section::Telegram, "Telegram Телеграм botfather pair permissions blocked chats бот"),
         (Section::System, "System linux windows host scripts система автозапуск"),
         (Section::Secrets, "Secrets Секреты vault encrypted api key token хранилище ключ"),
+        (Section::Updates, "Updates Обновления version check release версия"),
         (Section::Privacy, "Privacy Приватность telemetry zero lockdown security телеметрия"),
         (Section::Activity, "Activity Активность journal log audit журнал"),
         (Section::Chat, "Assistant Ассистент chat Чат local ai prompt"),

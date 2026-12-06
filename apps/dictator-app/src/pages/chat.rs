@@ -74,8 +74,25 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         }
     }
 
+    if let Some((summary, _)) = state.chat_pending.clone() {
+        card(ui, theme, |ui| {
+            ui.label(RichText::new(tr(lang, "Требуется подтверждение действия", "Action confirmation required")).size(12.5).strong().color(theme.text));
+            ui.label(RichText::new(&summary).size(12.0).color(theme.muted));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if primary_pill_button(ui, theme, tr(lang, "Разрешить", "Allow"), !state.chat_busy).clicked() {
+                    state.approve_chat_tool(true);
+                }
+                if pill_button(ui, theme, tr(lang, "Отклонить", "Deny"), true, !state.chat_busy).clicked() {
+                    state.approve_chat_tool(false);
+                }
+            });
+        });
+        ui.add_space(6.0);
+    }
+
     if state.chat_busy {
-        note(ui, theme, tr(lang, "Модель формирует ответ...", "Generating response..."));
+        note(ui, theme, tr(lang, "Агент выполняет задачу...", "Agent thinking and running tools..."));
     }
 
     ui.add_space(8.0);

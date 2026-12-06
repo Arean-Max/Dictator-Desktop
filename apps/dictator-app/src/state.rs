@@ -49,10 +49,47 @@ pub struct ChatMessage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CustomMcpServer {
     pub name: String,
     pub url: String,
+    pub command: String,
+    pub args: Vec<String>,
     pub enabled: bool,
+}
+
+impl Default for CustomMcpServer {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            url: String::new(),
+            command: String::new(),
+            args: Vec::new(),
+            enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelTargetSlot {
+    Main,
+    Fast,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModalState {
+    About,
+    ModelPicker { slot: ModelTargetSlot, filter: String },
+    ConfirmResetMemory,
+    ConfirmDisconnectTelegram,
+}
+
+#[derive(Debug, Clone)]
+pub struct AppUpdateInfo {
+    pub latest_tag: String,
+    pub release_url: String,
+    pub notes: String,
+    pub update_available: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -86,13 +123,20 @@ pub enum AppEvent {
     HfRepoFiles { repo_id: String, result: Result<Vec<HfModelFile>, String> },
     HfDownloadProgress(DownloadState),
     HfDownloadDone { result: Result<String, String> },
-    ChatCompleted(Result<String, String>),
+    ChatTurnDone(Result<crate::agent::AgentTurnOutcome, String>),
     SandboxCompleted(Result<SandboxOutput, String>),
     BotUpdated(BotEvent),
     ProxyReady(Result<u16, String>),
     WhisperCompleted(Result<String, String>),
-    TranscriptCleaned(String),
+    TranscriptCleaned(Result<String, String>),
     IpcCommand(IpcRequest),
+    UpdateChecked(Result<AppUpdateInfo, String>),
+    McpProbed { server_name: String, tools: Result<Vec<String>, String> },
+    EngineInstalled { engine: String, result: Result<String, String> },
+    HotkeyDictationSet(bool),
+    HotkeyDictationToggle,
+    TrayRestoreWindow,
+    TrayQuit,
 }
 
 pub struct AppState {
@@ -100,6 +144,19 @@ pub struct AppState {
     pub search_query: String,
     pub status_panel_open: bool,
     pub hero_menu_open: bool,
+    pub active_modal: Option<ModalState>,
+    pub orb_spin: f32,
+    pub home_tip_idx: Option<usize>,
+    pub app_update_checking: bool,
+    pub app_update_info: Option<AppUpdateInfo>,
+    pub mcp_tools_cache: BTreeMap<String, Vec<String>>,
+    pub mcp_command_input: String,
+    pub dictation_more_open: bool,
+    pub hotkey_spec: Arc<Mutex<crate::desktop_os::HotkeySpec>>,
+    pub keep_awake_guard: crate::desktop_os::KeepAwakeGuard,
+    pub tray_active: bool,
+    pub pending_restore_window: bool,
+    pub pending_quit: bool,
     pub agent_running: bool,
     pub hide_to_tray: bool,
     pub anim_start: Instant,
@@ -120,6 +177,7 @@ pub struct AppState {
     pub runtime: tokio::runtime::Runtime,
     pub tx: mpsc::Sender<AppEvent>,
     pub rx: mpsc::Receiver<AppEvent>,
+    pub ui_ctx: Arc<RwLock<Option<eframe::egui::Context>>>,
     pub journal: Arc<Journal>,
     pub usage: Arc<UsageCounter>,
     pub memory_store: Option<MemoryStore>,
@@ -202,6 +260,7 @@ pub struct AppState {
     pub chat_input: String,
     pub chat_busy: bool,
     pub chat_error: Option<String>,
+    pub chat_pending: Option<(String, crate::agent::PausedAgentTurn)>,
 }
 
 impl AppState {
@@ -217,7 +276,24 @@ impl AppState {
             .build()
             .expect("failed to build async runtime");
 
-        let (tx, rx) = mpsc::channel();
+        let (tx, relay_rx) = mpsc::channel();
+        let (out_tx, rx) = mpsc::channel();
+        let ui_ctx = Arc::new(RwLock::new(None::<eframe::egui::Context>));
+        let wakeup_ctx = Arc::clone(&ui_ctx);
+        std::thread::spawn(move || {
+            while let Ok(ev) = relay_rx.recv() {
+                if out_tx.send(ev).is_err() {
+                    break;
+                }
+                if let Some(ctx) = wakeup_ctx
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                {
+                    ctx.request_repaint();
+                }
+            }
+        });
         let journal = Arc::new(Journal::new(Some(paths.journal_file())));
         let usage = Arc::new(UsageCounter::new());
         let memory_store = MemoryStore::open(&paths.db_file()).ok();
@@ -247,6 +323,24 @@ impl AppState {
             search_query: String::new(),
             status_panel_open: false,
             hero_menu_open: false,
+            active_modal: None,
+            orb_spin: 0.0,
+            home_tip_idx: None,
+            app_update_checking: false,
+            app_update_info: None,
+            mcp_tools_cache: BTreeMap::new(),
+            mcp_command_input: String::new(),
+            dictation_more_open: false,
+            hotkey_spec: Arc::new(Mutex::new(crate::desktop_os::HotkeySpec {
+                hotkey: config.dictation_hotkey.clone(),
+                side: 1,
+                toggle_mode: config.dictation_toggle_mode,
+                enabled: true,
+            })),
+            keep_awake_guard: crate::desktop_os::KeepAwakeGuard::new(),
+            tray_active: false,
+            pending_restore_window: false,
+            pending_quit: false,
             agent_running: true,
             hide_to_tray: false,
             anim_start: Instant::now(),
@@ -264,6 +358,7 @@ impl AppState {
             runtime,
             tx,
             rx,
+            ui_ctx,
             journal,
             usage,
             memory_store,
@@ -337,6 +432,7 @@ impl AppState {
             chat_input: String::new(),
             chat_busy: false,
             chat_error: None,
+            chat_pending: None,
         };
         state.refresh_workspace_files();
         state.start_background_services();

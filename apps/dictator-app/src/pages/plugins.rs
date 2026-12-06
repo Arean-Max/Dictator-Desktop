@@ -114,8 +114,12 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         }
     });
 
-    caption(ui, theme, tr(lang, "Онлайн-приложения", "Connected Apps"));
-    card(ui, theme, |ui| {
+    let show_apps = matches!(state.plugins_tab, 0 | 1);
+    let show_mcp = matches!(state.plugins_tab, 0 | 3);
+
+    if show_apps {
+        caption(ui, theme, tr(lang, "Онлайн-приложения", "Connected Apps"));
+        card(ui, theme, |ui| {
         let hf_ready = state.local_models.iter().any(|m| !m.is_speech);
         let tg_ready = state.bot_running || state.telegram.owner.is_some();
         setting_row(
@@ -154,10 +158,17 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             },
         );
 
-        for (slug, title, sub, icon) in [
-            ("notion", "Notion", tr(lang, "Страницы и базы данных (через локальный MCP)", "Pages and databases via local MCP"), IconKind::Notion),
-            ("linear", "Linear", tr(lang, "Задачи, проекты и циклы (через локальный MCP)", "Issues, projects, and cycles via local MCP"), IconKind::Linear),
-            ("github", "GitHub", tr(lang, "Репозитории, PR и issues (через локальный MCP)", "Repositories, PRs, and issues via local MCP"), IconKind::GitHub),
+        for (slug, title, sub, icon, cmd_hint) in [
+            ("notion", "Notion", tr(lang, "Страницы и базы данных (MCP)", "Pages and databases via MCP"), IconKind::Notion, "npx -y @notionhq/notion-mcp-server"),
+            ("linear", "Linear", tr(lang, "Задачи, проекты и циклы (MCP)", "Issues, projects, and cycles via MCP"), IconKind::Linear, "npx -y @linear/mcp-server"),
+            ("github", "GitHub", tr(lang, "Репозитории, PR и issues (MCP)", "Repositories, PRs, and issues via MCP"), IconKind::GitHub, "npx -y @modelcontextprotocol/server-github"),
+            ("figma", "Figma", tr(lang, "Макеты и компоненты Figma (MCP)", "Figma design frames and components via MCP"), IconKind::Figma, "http://127.0.0.1:3845/mcp"),
+            ("discord", "Discord", tr(lang, "Каналы и сообщения сервера", "Channels and server messages"), IconKind::Discord, "npx -y mcp-discord"),
+            ("vercel", "Vercel", tr(lang, "Деплои и проекты хостинга", "Deployments and hosting logs"), IconKind::Vercel, "npx -y @vercel/mcp"),
+            ("supabase", "Supabase", tr(lang, "База данных, SQL и миграции", "Postgres, SQL, and migrations"), IconKind::Supabase, "npx -y @supabase/mcp-server-supabase"),
+            ("gmail", "Gmail", tr(lang, "Почта и черновики писем", "Inbox search and email drafts"), IconKind::Gmail, "npx -y @gongrzhe/server-gmail-autoauth-mcp"),
+            ("cloudflare", "Cloudflare", tr(lang, "Workers, DNS и KV", "Workers, DNS, and KV storage"), IconKind::Cloudflare, "npx -y @cloudflare/mcp-server-cloudflare"),
+            ("todoist", "Todoist", tr(lang, "Списки задач и напоминания", "Tasks, projects, and reminders"), IconKind::Todoist, "npx -y @abhiz123/todoist-mcp-server"),
         ] {
             if !q.is_empty() && !title.to_lowercase().contains(&q) && !sub.to_lowercase().contains(&q) {
                 continue;
@@ -171,47 +182,62 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     }
                 } else if primary_pill_button(ui, theme, tr(lang, "Подключить", "Connect"), true).clicked() {
                     state.mcp_name_input = slug.to_string();
-                    state.mcp_url_input = format!("http://127.0.0.1:9000/{slug}/mcp");
+                    if cmd_hint.starts_with("http") {
+                        state.mcp_url_input = cmd_hint.to_string();
+                        state.mcp_command_input.clear();
+                    } else {
+                        state.mcp_url_input.clear();
+                        state.mcp_command_input = cmd_hint.to_string();
+                    }
                     state.plugins_connect_id = Some(slug.to_string());
                 }
             });
         }
-    });
+        });
+    }
 
-    caption(ui, theme, tr(lang, "Локальные MCP-серверы", "Custom Local MCP Endpoints"));
-    card(ui, theme, |ui| {
+    if show_mcp {
+        caption(ui, theme, tr(lang, "MCP-серверы (stdio и локальный HTTP)", "MCP Servers (Stdio & Local HTTP)"));
+        card(ui, theme, |ui| {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut state.mcp_name_input)
-                    .hint_text(tr(lang, "Имя (напр. git)", "Name (e.g. git)"))
-                    .desired_width(130.0),
+                    .hint_text(tr(lang, "Имя (напр. github)", "Name (e.g. github)"))
+                    .desired_width(110.0),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut state.mcp_url_input)
                     .hint_text("http://127.0.0.1:9000/mcp")
-                    .desired_width(250.0),
+                    .desired_width(165.0),
             );
-            if primary_pill_button(
-                ui,
-                theme,
-                tr(lang, "Добавить", "Add"),
-                !state.mcp_name_input.trim().is_empty() && !state.mcp_url_input.trim().is_empty(),
-            )
-            .clicked()
-            {
+            ui.add(
+                egui::TextEdit::singleline(&mut state.mcp_command_input)
+                    .hint_text("npx -y @modelcontextprotocol/server-...")
+                    .desired_width(175.0),
+            );
+            let ready = !state.mcp_name_input.trim().is_empty()
+                && (!state.mcp_url_input.trim().is_empty() || !state.mcp_command_input.trim().is_empty());
+            if primary_pill_button(ui, theme, tr(lang, "Добавить", "Add"), ready).clicked() {
                 let url = state.mcp_url_input.trim().to_string();
-                if is_local_ai_endpoint(&url) {
+                let cmd_raw = state.mcp_command_input.trim().to_string();
+                if !url.is_empty() && !is_local_ai_endpoint(&url) {
+                    state.error = Some(tr(lang, "HTTP MCP URL должен указывать на локальный хост", "HTTP MCP URL must point to a local host").into());
+                } else {
+                    let mut parts = cmd_raw.split_whitespace();
+                    let command = parts.next().unwrap_or("").to_string();
+                    let args: Vec<String> = parts.map(String::from).collect();
                     state.mcp_servers.push(CustomMcpServer {
                         name: state.mcp_name_input.trim().to_string(),
                         url,
+                        command,
+                        args,
                         enabled: true,
                     });
                     state.mcp_name_input.clear();
                     state.mcp_url_input.clear();
+                    state.mcp_command_input.clear();
                     state.plugins_connect_id = None;
                     state.save_mcp_servers();
-                } else {
-                    state.error = Some(tr(lang, "MCP URL должен указывать на локальный хост", "MCP URL must point to a local host").into());
                 }
             }
         });
@@ -221,20 +247,41 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.label(reg_text(tr(lang, "Сторонние MCP-серверы не добавлены. Stdio MCP доступен через `dictator mcp`.", "No custom MCP servers added. Built-in stdio MCP runs via `dictator mcp`."), 11.5, theme.muted));
         } else {
             let mut remove_idx = None;
+            let mut probe_target = None;
             let mut dirty = false;
             for (idx, srv) in state.mcp_servers.iter_mut().enumerate() {
                 if idx > 0 {
                     inset_divider(ui, theme, 0.0);
                 }
-                setting_row(ui, theme, None, &srv.name, Some(&srv.url), |ui| {
+                let srv_name = srv.name.clone();
+                let srv_snapshot = srv.clone();
+                let has_cmd = !srv.command.is_empty();
+                let ep_label = if srv.command.is_empty() {
+                    srv.url.clone()
+                } else {
+                    format!("{} {}", srv.command, srv.args.join(" "))
+                };
+                let sub = if let Some(tools) = state.mcp_tools_cache.get(&srv_name) {
+                    format!("{ep_label} · {} tools", tools.len())
+                } else {
+                    ep_label
+                };
+                setting_row(ui, theme, None, &srv_name, Some(&sub), |ui| {
+                    if pill_button(ui, theme, tr(lang, "Тест", "Probe"), false, srv.enabled && has_cmd).clicked() {
+                        probe_target = Some(srv_snapshot);
+                    }
+                    ui.add_space(4.0);
                     if mono_switch(ui, theme, &mut srv.enabled, true).changed() {
                         dirty = true;
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     if pill_button(ui, theme, tr(lang, "Удалить", "Remove"), true, true).clicked() {
                         remove_idx = Some(idx);
                     }
                 });
+            }
+            if let Some(srv) = probe_target {
+                state.probe_mcp_server(&srv);
             }
             if let Some(idx) = remove_idx {
                 state.mcp_servers.remove(idx);
@@ -245,7 +292,8 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             }
         }
         let _ = bold_text("", 12.0, theme.text);
-    });
+        });
+    }
 }
 
 fn plugin_l10n<'a>(

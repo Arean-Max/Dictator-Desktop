@@ -6,7 +6,7 @@ use crate::icons::IconKind;
 use crate::l10n::tr;
 use crate::pages::vault_unlock_card;
 use crate::section::Section;
-use crate::state::AppState;
+use crate::state::{AppState, ModalState, ModelTargetSlot};
 use crate::theme::MonoTheme;
 use crate::widgets::{
     caption, card, choice_tabs, inset_divider, mono_switch, nav_row, note, page_header,
@@ -162,11 +162,6 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
     caption(ui, theme, tr(lang, "Модель", "Model"));
     let pid = state.config.provider.clone();
-    let probed_models = state
-        .provider_probes
-        .get(&pid)
-        .map(|p| p.1.clone())
-        .unwrap_or_default();
 
     card(ui, theme, |ui| {
         let chosen = if state.config.model.is_empty() {
@@ -175,53 +170,11 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             state.config.model.as_str()
         };
         if nav_row(ui, theme, IconKind::Sparkle, tr(lang, "Модель", "Model"), chosen) {
-            state.model_show_picker = !state.model_show_picker;
             state.probe_provider(&pid);
             state.refresh_local_models();
-        }
-
-        if state.model_show_picker {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.add_space(36.0);
-                ui.vertical(|ui| {
-                    if !probed_models.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            for m in &probed_models {
-                                let act = state.config.model == *m;
-                                let clicked = if act {
-                                    primary_pill_button(ui, theme, m, true).clicked()
-                                } else {
-                                    pill_button(ui, theme, m, false, true).clicked()
-                                };
-                                if clicked {
-                                    state.config.model = m.clone();
-                                    state.notice = Some(format!("Model: {m}"));
-                                }
-                            }
-                        });
-                    }
-                    let local = state.local_models.clone();
-                    if local.is_empty() && probed_models.is_empty() {
-                        note(
-                            ui,
-                            theme,
-                            tr(lang, "Локальные модели не найдены. Скачайте GGUF через + Добавить или Hugging Face ниже.", "No local models detected. Download a GGUF from Hugging Face below."),
-                        );
-                    } else {
-                        for item in &local {
-                            let size_mb = item.size_bytes / (1024 * 1024);
-                            let sub = format!("{size_mb} MB · ~{} MB RAM", item.estimated_ram_mb);
-                            let act = state.config.model == item.id;
-                            setting_row(ui, theme, None, &item.id, Some(&sub), |ui| {
-                                let lbl = if act { tr(lang, "Активна", "Loaded") } else { tr(lang, "Включить", "Load") };
-                                if pill_button(ui, theme, lbl, false, !act).clicked() {
-                                    state.activate_local_model(item);
-                                }
-                            });
-                        }
-                    }
-                });
+            state.active_modal = Some(ModalState::ModelPicker {
+                slot: ModelTargetSlot::Main,
+                filter: String::new(),
             });
         }
         inset_divider(ui, theme, 36.0);
@@ -236,7 +189,31 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 mono_switch(ui, theme, &mut state.config.auto_speed, true);
             },
         );
+        inset_divider(ui, theme, 36.0);
+
+        let fast_val = if state.config.fast_model.is_empty() {
+            tr(lang, "Та же, что и основная", "Same as main model")
+        } else {
+            state.config.fast_model.as_str()
+        };
+        if nav_row(ui, theme, IconKind::Gauge, tr(lang, "Быстрая модель", "Fast model"), fast_val) {
+            state.probe_provider(&pid);
+            state.refresh_local_models();
+            state.active_modal = Some(ModalState::ModelPicker {
+                slot: ModelTargetSlot::Fast,
+                filter: String::new(),
+            });
+        }
     });
+    note(
+        ui,
+        theme,
+        tr(
+            lang,
+            "Новая модель применяется сразу во всех чатах и Telegram.",
+            "A new model applies right away across local chats and Telegram.",
+        ),
+    );
 }
 
 fn draw_behavior_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -267,8 +244,16 @@ fn draw_behavior_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         );
         inset_divider(ui, theme, 36.0);
 
-        let caps = [100u32, 500, 2000];
+        let caps = [0u32, 200, 500, 1000, 2000, 5000];
         let mut cap_idx = caps.iter().position(|c| *c == state.config.daily_limit).unwrap_or(2);
+        let cap_labels = [
+            tr(lang, "Безлим", "Unlim"),
+            "200",
+            "500",
+            "1000",
+            "2000",
+            "5000",
+        ];
         setting_row(
             ui,
             theme,
@@ -276,7 +261,7 @@ fn draw_behavior_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             tr(lang, "Запросы к ИИ в день", "Daily AI request quota"),
             Some(&format!("{}: {}", tr(lang, "Использовано сегодня", "Used today"), state.usage.used_today())),
             |ui| {
-                if choice_tabs(ui, theme, &["100", "500", "2000"], &mut cap_idx) {
+                if choice_tabs(ui, theme, &cap_labels, &mut cap_idx) {
                     state.config.daily_limit = caps[cap_idx];
                 }
             },
@@ -358,6 +343,25 @@ fn draw_hf_hub(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
     caption(ui, theme, "Hugging Face Hub (GGUF)");
     card(ui, theme, |ui| {
+        if !state.binary_available("llama-server") {
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::HuggingFace),
+                tr(lang, "Движок llama-server", "llama-server Runtime"),
+                Some(tr(
+                    lang,
+                    "Не установлен. Нужен для запуска скачанных .gguf моделей",
+                    "Not installed yet. Required to run local GGUF models",
+                )),
+                |ui| {
+                    if primary_pill_button(ui, theme, tr(lang, "Установить", "Install"), true).clicked() {
+                        state.install_runtime_engine("llama-server");
+                    }
+                },
+            );
+            inset_divider(ui, theme, 36.0);
+        }
         for preset in curated_presets() {
             let sub = format!("{}  |  ~{} MB RAM", preset.repo_id, preset.min_ram_mb);
             let busy = state.hf_download.is_some();

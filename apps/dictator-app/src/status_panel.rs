@@ -8,7 +8,7 @@ use crate::dot_scope_view::paint_dot_scope;
 use crate::icons::{draw_icon, IconKind};
 use crate::l10n::tr;
 use crate::section::Section;
-use crate::state::AppState;
+use crate::state::{AppState, ModalState};
 use crate::theme::MonoTheme;
 use crate::widgets::{bold_text, divider, reg_text};
 
@@ -24,7 +24,7 @@ pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppS
     let screen = ctx.content_rect();
     let pos = egui::pos2(
         screen.left() + 14.0,
-        (screen.bottom() - 418.0).max(screen.top() + 16.0),
+        (screen.bottom() - 498.0).max(screen.top() + 16.0),
     );
     let surface = if theme.dark {
         Color32::from_rgb(28, 28, 30)
@@ -170,6 +170,14 @@ fn status_tile(ui: &mut Ui, theme: MonoTheme, label: &str, value: &str, dot: Col
 
 fn draw_action_rows(ctx: &egui::Context, ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
+    let toggle_lbl = if state.agent_running {
+        tr(lang, "Остановить агента", "Stop Agent")
+    } else {
+        tr(lang, "Запустить агента", "Start Agent")
+    };
+    if panel_row(ui, theme, IconKind::Power, toggle_lbl, false) {
+        state.toggle_agent_running();
+    }
     if panel_row(ui, theme, IconKind::Chat, tr(lang, "Открыть ассистента", "Open Assistant"), false) {
         state.section = Section::Chat;
         state.status_panel_open = false;
@@ -179,8 +187,17 @@ fn draw_action_rows(ctx: &egui::Context, ui: &mut Ui, theme: MonoTheme, state: &
         state.section = Section::Model;
         state.status_panel_open = false;
     }
+    if panel_row(ui, theme, IconKind::Updates, tr(lang, "Проверить обновления", "Check for Updates"), false) {
+        state.section = Section::Updates;
+        state.status_panel_open = false;
+        state.check_github_updates();
+    }
     if panel_row(ui, theme, IconKind::Privacy, tr(lang, "Приватность и Lockdown", "Privacy & Lockdown"), false) {
         state.section = Section::Privacy;
+        state.status_panel_open = false;
+    }
+    if panel_row(ui, theme, IconKind::Home, tr(lang, "О программе Dictator", "About Dictator"), false) {
+        state.active_modal = Some(ModalState::About);
         state.status_panel_open = false;
     }
     let theme_label = match (lang, state.config.theme) {
