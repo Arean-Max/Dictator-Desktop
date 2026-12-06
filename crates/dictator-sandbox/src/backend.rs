@@ -39,13 +39,24 @@ pub fn detect_backend() -> SandboxBackend {
     if cfg!(target_os = "linux") && bwrap_usable() {
         return SandboxBackend::Bubblewrap;
     }
-    if has_bin("podman") {
+    if podman_usable() {
         return SandboxBackend::Podman;
     }
-    if has_bin("docker") {
+    if docker_usable() {
         return SandboxBackend::Docker;
     }
     SandboxBackend::Process
+}
+
+fn probe_command(program: &str, args: &[&str]) -> Option<std::process::Output> {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.output().ok()
 }
 
 fn bwrap_usable() -> bool {
@@ -54,8 +65,9 @@ fn bwrap_usable() -> bool {
     } else {
         "/bin/sh"
     };
-    Command::new("bwrap")
-        .args([
+    probe_command(
+        "bwrap",
+        &[
             "--ro-bind",
             "/usr",
             "/usr",
@@ -72,9 +84,18 @@ fn bwrap_usable() -> bool {
             shell,
             "-c",
             "true",
-        ])
-        .output()
-        .is_ok_and(|o| o.status.success())
+        ],
+    )
+    .is_some_and(|o| o.status.success())
+}
+
+fn podman_usable() -> bool {
+    probe_command("podman", &["info"]).is_some_and(|o| o.status.success())
+}
+
+fn docker_usable() -> bool {
+    probe_command("docker", &["info", "--format", "{{.OSType}}"])
+        .is_some_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("linux"))
 }
 
 pub fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -84,10 +105,6 @@ pub fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
     let prefix: String = text.chars().take(max_chars).collect();
     format!("{prefix}\n[truncated {} chars]", count - max_chars)
-}
-
-fn has_bin(name: &str) -> bool {
-    Command::new(name).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 pub async fn run_sandboxed(backend: SandboxBackend, spec: &SandboxSpec) -> Result<SandboxOutput, CoreError> {
