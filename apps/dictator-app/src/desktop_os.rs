@@ -105,22 +105,20 @@ pub fn spawn_hotkey_watcher(
     Some(std::thread::spawn(move || run_hotkey_loop(spec, tx)))
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
 #[derive(Default, Clone, Copy)]
-struct HotkeyKeyState {
-    alt_l: bool,
-    alt_r: bool,
-    ctrl: bool,
-    space: bool,
-    f8: bool,
-    super_l: bool,
-    super_r: bool,
-    esc: bool,
+pub struct HotkeyKeyState {
+    pub alt_l: bool,
+    pub alt_r: bool,
+    pub ctrl: bool,
+    pub space: bool,
+    pub f8: bool,
+    pub super_l: bool,
+    pub super_r: bool,
+    pub esc: bool,
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
 impl HotkeySpec {
-    fn matches(&self, keys: HotkeyKeyState) -> bool {
+    pub fn matches(&self, keys: HotkeyKeyState) -> bool {
         let side_match = |left: bool, right: bool| match self.side {
             0 => left,
             2 => right,
@@ -136,22 +134,21 @@ impl HotkeySpec {
     }
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
 #[derive(Default)]
-struct HotkeyTracker {
+pub struct HotkeyTracker {
     was_down: bool,
     was_esc: bool,
     hold_active: bool,
 }
 
 impl HotkeyTracker {
-    fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.was_down = false;
         self.was_esc = false;
         self.hold_active = false;
     }
 
-    fn step_with_cancel(
+    pub fn step_with_cancel(
         &mut self,
         down: bool,
         esc: bool,

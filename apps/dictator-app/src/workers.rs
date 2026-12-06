@@ -127,15 +127,19 @@ impl AppState {
     }
 
     fn start_ipc_server(&mut self) {
+        let endpoint = self.paths.ipc_endpoint();
+        self.start_ipc_server_on(&endpoint);
+    }
+
+    pub fn start_ipc_server_on(&mut self, endpoint: &str) {
         if self.ipc_handle.is_some() {
             return;
         }
         self.sync_ipc_snapshot();
-        let endpoint = self.paths.ipc_endpoint();
         let usage = Arc::clone(&self.usage);
         let snap_ref = Arc::clone(&self.ipc_snapshot);
         let tx = self.tx.clone();
-        if let Ok(handle) = self.runtime.block_on(serve_ipc(&endpoint, move |req| match req {
+        if let Ok(handle) = self.runtime.block_on(serve_ipc(endpoint, move |req| match req {
             IpcRequest::Ping => IpcResponse::Ok { message: "pong".into() },
             IpcRequest::Status => {
                 let snap = snap_ref.read().unwrap_or_else(|e| e.into_inner()).clone();

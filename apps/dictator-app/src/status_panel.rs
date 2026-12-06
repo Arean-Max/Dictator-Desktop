@@ -24,7 +24,7 @@ pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppS
     let screen = ctx.content_rect();
     let pos = egui::pos2(
         screen.left() + 14.0,
-        (screen.bottom() - 498.0).max(screen.top() + 16.0),
+        (screen.bottom() - 512.0).max(screen.top() + 14.0),
     );
     let surface = if theme.dark {
         Color32::from_rgb(28, 28, 30)
@@ -47,15 +47,16 @@ pub fn draw_status_panel(ctx: &egui::Context, theme: MonoTheme, state: &mut AppS
                     spread: 2,
                     color: Color32::from_black_alpha(if theme.dark { 110 } else { 32 }),
                 })
-                .inner_margin(Margin::same(14))
+                .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
                     ui.set_width(292.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     draw_panel_header(ui, theme, state);
-                    ui.add_space(10.0);
-                    draw_tile_grid(ui, theme, state);
-                    ui.add_space(10.0);
-                    divider(ui, theme);
                     ui.add_space(6.0);
+                    draw_tile_grid(ui, theme, state);
+                    ui.add_space(6.0);
+                    divider(ui, theme);
+                    ui.add_space(4.0);
                     draw_action_rows(ctx, ui, theme, state);
                 });
         });
@@ -224,7 +225,8 @@ fn draw_action_rows(ctx: &egui::Context, ui: &mut Ui, theme: MonoTheme, state: &
 }
 
 fn panel_row(ui: &mut Ui, theme: MonoTheme, icon: IconKind, title: &str, destructive: bool) -> bool {
-    let size = Vec2::new(ui.available_width(), LayoutMetrics::STATUS_ROW_HEIGHT);
+    let row_h = LayoutMetrics::STATUS_ROW_HEIGHT.min(32.0);
+    let size = Vec2::new(ui.available_width(), row_h);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if resp.hovered() {
