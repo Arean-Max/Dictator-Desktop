@@ -48,7 +48,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let has_model = !state.config.model.is_empty()
         || !state.current_provider().is_local
         || state.provider_probes.get(&state.config.provider).is_some_and(|p| !p.1.is_empty());
-    if !paired || !has_model {
+    if state.show_setup_checklist || (!paired && !has_model) {
         draw_setup_journey(ui, theme, state, paired, has_model);
     }
 
@@ -258,12 +258,12 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     Frame::NONE
         .fill(theme.hero_card)
         .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(CornerRadius::same(18))
-        .inner_margin(Margin::symmetric(16, 14))
+        .corner_radius(CornerRadius::same(15))
+        .inner_margin(Margin::symmetric(16, 11))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.set_min_height(88.0);
+                ui.set_min_height(78.0);
                 let orb_resp = paint_neural_orb_interactive(
                     ui,
                     theme,
@@ -277,9 +277,9 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(bold_text("Dictator", 24.0, theme.text));
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
+                    ui.label(bold_text("Dictator", 22.0, theme.text));
+                    ui.add_space(5.0);
                     let status_text = if state.agent_running {
                         tr(lang, "Работает", "Running")
                     } else {
@@ -331,6 +331,14 @@ fn draw_hero_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             ui.horizontal_wrapped(|ui| {
                 if pill_button(ui, theme, tr(lang, "Ассистент", "Open Assistant"), false, true).clicked() {
                     state.section = Section::Chat;
+                    state.hero_menu_open = false;
+                }
+                if pill_button(ui, theme, tr(lang, "Приватность", "Privacy"), false, true).clicked() {
+                    state.section = Section::Privacy;
+                    state.hero_menu_open = false;
+                }
+                if pill_button(ui, theme, tr(lang, "Чеклист настройки", "Setup Guide"), false, true).clicked() {
+                    state.show_setup_checklist = !state.show_setup_checklist;
                     state.hero_menu_open = false;
                 }
                 if pill_button(ui, theme, tr(lang, "Проверить ИИ", "Probe AI"), false, true).clicked() {

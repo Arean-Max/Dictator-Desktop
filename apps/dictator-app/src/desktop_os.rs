@@ -115,6 +115,7 @@ struct HotkeyKeyState {
     f8: bool,
     super_l: bool,
     super_r: bool,
+    esc: bool,
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux", test))]
@@ -139,13 +140,34 @@ impl HotkeySpec {
 #[derive(Default)]
 struct HotkeyTracker {
     was_down: bool,
+    was_esc: bool,
     hold_active: bool,
 }
 
 impl HotkeyTracker {
     fn reset(&mut self) {
         self.was_down = false;
+        self.was_esc = false;
         self.hold_active = false;
+    }
+
+    fn step_with_cancel(
+        &mut self,
+        down: bool,
+        esc: bool,
+        toggle_mode: bool,
+        tx: &mpsc::Sender<AppEvent>,
+    ) -> bool {
+        let mut send_ok = true;
+        if toggle_mode && esc && !self.was_esc {
+            send_ok = tx.send(AppEvent::HotkeyDictationCancel).is_ok();
+        }
+        self.was_esc = esc;
+        if !send_ok {
+            self.was_down = down;
+            return false;
+        }
+        self.step(down, toggle_mode, tx)
     }
 
     fn step(&mut self, down: bool, toggle_mode: bool, tx: &mpsc::Sender<AppEvent>) -> bool {
@@ -191,8 +213,9 @@ fn run_hotkey_loop(spec: Arc<Mutex<HotkeySpec>>, tx: mpsc::Sender<AppEvent>) {
             f8: key_down(0x77),
             super_l: key_down(0x5B),
             super_r: key_down(0x5C),
+            esc: key_down(0x1B),
         };
-        if !tracker.step(cur.matches(keys), cur.toggle_mode, &tx) {
+        if !tracker.step_with_cancel(cur.matches(keys), keys.esc, cur.toggle_mode, &tx) {
             break;
         }
     }
@@ -235,6 +258,7 @@ fn run_hotkey_loop(spec: Arc<Mutex<HotkeySpec>>, tx: mpsc::Sender<AppEvent>) {
     let f8 = unsafe { x_sym2code(dpy, 0xFFC5) };
     let super_l = unsafe { x_sym2code(dpy, 0xFFEB) };
     let super_r = unsafe { x_sym2code(dpy, 0xFFEC) };
+    let esc_code = unsafe { x_sym2code(dpy, 0xFF1B) };
 
     let key_bit = |map: &[u8; 32], code: u8| -> bool {
         if code == 0 {
@@ -265,8 +289,9 @@ fn run_hotkey_loop(spec: Arc<Mutex<HotkeySpec>>, tx: mpsc::Sender<AppEvent>) {
             f8: key_bit(&raw_keys, f8),
             super_l: key_bit(&raw_keys, super_l),
             super_r: key_bit(&raw_keys, super_r),
+            esc: key_bit(&raw_keys, esc_code),
         };
-        if !tracker.step(cur.matches(keys), cur.toggle_mode, &tx) {
+        if !tracker.step_with_cancel(cur.matches(keys), keys.esc, cur.toggle_mode, &tx) {
             break;
         }
     }
@@ -731,6 +756,50 @@ mod windows_tray_impl {
     }
 }
 
+pub fn play_dictation_tone(
+    tone: dictator_dictation::DictationTone,
+    enabled: bool,
+    volume_pct: u8,
+) {
+    if !enabled || volume_pct == 0 {
+        return;
+    }
+    let wav = dictator_dictation::synthesize_tone_wav(tone, volume_pct);
+    std::thread::spawn(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::ffi::c_void;
+            type PlaySoundW = unsafe extern "system" fn(*const u8, *mut c_void, u32) -> i32;
+            if let Ok(lib) = unsafe { libloading::Library::new("winmm.dll") }
+                && let Ok(play) = unsafe { lib.get::<PlaySoundW>(b"PlaySoundW\0") }
+            {
+                unsafe {
+                    let _ = play(wav.as_ptr(), std::ptr::null_mut(), 0x0004 | 0x0008);
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let tmp = std::env::temp_dir().join(format!("dictator-tone-{ts}.wav"));
+            if std::fs::write(&tmp, &wav).is_ok() {
+                let played = ["pw-play", "paplay", "aplay"].iter().any(|cmd| {
+                    std::process::Command::new(cmd)
+                        .arg(&tmp)
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false)
+                });
+                let _ = played;
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,15 +839,16 @@ mod tests {
     fn hotkey_tracker_handles_hold_and_toggle_modes() {
         let (tx, rx) = mpsc::channel();
         let mut tracker = HotkeyTracker::default();
-        assert!(tracker.step(true, false, &tx));
-        assert!(tracker.step(true, false, &tx));
-        assert!(tracker.step(false, false, &tx));
-        assert!(tracker.step(true, true, &tx));
-        assert!(tracker.step(true, true, &tx));
+        assert!(tracker.step_with_cancel(true, false, false, &tx));
+        assert!(tracker.step_with_cancel(true, false, false, &tx));
+        assert!(tracker.step_with_cancel(false, false, false, &tx));
+        assert!(tracker.step_with_cancel(true, false, true, &tx));
+        assert!(tracker.step_with_cancel(false, true, true, &tx));
         let events: Vec<AppEvent> = rx.try_iter().collect();
         assert!(matches!(events.first(), Some(AppEvent::HotkeyDictationSet(true))));
         assert!(matches!(events.get(1), Some(AppEvent::HotkeyDictationSet(false))));
         assert!(matches!(events.get(2), Some(AppEvent::HotkeyDictationToggle)));
-        assert_eq!(events.len(), 3);
+        assert!(matches!(events.get(3), Some(AppEvent::HotkeyDictationCancel)));
+        assert_eq!(events.len(), 4);
     }
 }

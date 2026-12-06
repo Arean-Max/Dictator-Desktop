@@ -42,7 +42,7 @@ pub fn check_circle(ui: &mut Ui, theme: MonoTheme) {
 }
 
 pub fn mono_switch(ui: &mut Ui, theme: MonoTheme, on: &mut bool, enabled: bool) -> Response {
-    let size = Vec2::new(38.0, 22.0);
+    let size = Vec2::new(34.0, 19.0);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, mut resp) = ui.allocate_exact_size(size, sense);
     if enabled {
@@ -56,12 +56,17 @@ pub fn mono_switch(ui: &mut Ui, theme: MonoTheme, on: &mut bool, enabled: bool) 
     }
     let track = if *on { theme.switch_on } else { theme.switch_off };
     let fill = if enabled { track } else { track.linear_multiply(0.5) };
-    ui.painter().rect_filled(rect, CornerRadius::same(11), fill);
-    let knob_x = if *on { rect.right() - 11.0 } else { rect.left() + 11.0 };
+    ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
+    let knob_x = if *on { rect.right() - 9.5 } else { rect.left() + 9.5 };
     let knob_center = egui::pos2(knob_x, rect.center().y);
-    ui.painter().circle_filled(knob_center, 8.5, Color32::WHITE);
+    let knob_fill = if theme.dark && *on {
+        Color32::from_rgb(14, 14, 16)
+    } else {
+        Color32::WHITE
+    };
+    ui.painter().circle_filled(knob_center, 7.5, knob_fill);
     if !*on && !theme.dark {
-        ui.painter().circle_stroke(knob_center, 8.5, Stroke::new(0.5, Color32::from_black_alpha(28)));
+        ui.painter().circle_stroke(knob_center, 7.5, Stroke::new(0.4, Color32::from_black_alpha(24)));
     }
     resp
 }
@@ -70,7 +75,7 @@ pub fn card_frame(theme: MonoTheme) -> Frame {
     Frame::NONE
         .fill(theme.card)
         .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(11))
         .inner_margin(Margin::symmetric(14, 10))
 }
 

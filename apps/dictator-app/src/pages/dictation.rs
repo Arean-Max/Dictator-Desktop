@@ -106,9 +106,22 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             },
         );
+        if state.config.dictation_toggle_mode {
+            inset_divider(ui, theme, 36.0);
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Privacy),
+                tr(lang, "Отмена диктовки", "Cancel shortcut"),
+                Some(tr(lang, "Отменяет текущую запись без вставки текста", "Discards the active recording without pasting")),
+                |ui| {
+                    keycap_badge(ui, theme, &state.config.dictation_cancel_hotkey);
+                },
+            );
+        }
     });
 
-    caption(ui, theme, tr(lang, "Речь и движок", "Speech Engine"));
+    caption(ui, theme, tr(lang, "Речь", "Speech"));
     card(ui, theme, |ui| {
         let langs = ["auto", "ru", "en"];
         let lang_labels = [tr(lang, "Авто", "Auto"), "RU", "EN"];
@@ -116,51 +129,31 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             .iter()
             .position(|l| *l == state.config.speech_language)
             .unwrap_or(0);
+        let has_whisper_bin = state.binary_available("whisper-cli");
+        let speech_models: Vec<_> = state.local_models.iter().filter(|m| m.is_speech).cloned().collect();
+        let sub = if !has_whisper_bin && speech_models.is_empty() {
+            tr(lang, "Локальный Whisper (установите CLI и модель Tiny)", "Local Whisper (install CLI engine & Tiny model)")
+        } else if !has_whisper_bin {
+            tr(lang, "Модель готова (установите бинарник whisper-cli)", "Model ready (install whisper-cli engine binary)")
+        } else if speech_models.is_empty() {
+            tr(lang, "Движок готов (скачайте модель Whisper Tiny)", "Engine ready (pull Whisper Tiny model)")
+        } else {
+            tr(lang, "Офлайн Whisper готов к работе на ПК", "Offline Whisper ready on this computer")
+        };
         setting_row(
             ui,
             theme,
             Some(IconKind::Dictation),
-            tr(lang, "Язык диктовки", "Dictation language"),
-            Some(tr(lang, "Локальное распознавание речи Whisper", "Local offline Whisper recognition")),
+            tr(lang, "Язык и Whisper", "Language & Whisper"),
+            Some(sub),
             |ui| {
                 if choice_tabs(ui, theme, &lang_labels, &mut lang_idx) {
                     state.config.speech_language = langs[lang_idx].into();
                 }
-            },
-        );
-        inset_divider(ui, theme, 36.0);
-
-        if !state.binary_available("whisper-cli") {
-            setting_row(
-                ui,
-                theme,
-                Some(IconKind::Terminal),
-                tr(lang, "Движок whisper-cli", "whisper-cli Engine"),
-                Some(tr(
-                    lang,
-                    "Не установлен. Установите для офлайн-диктовки на ПК",
-                    "Not installed yet. Required for offline Whisper transcription",
-                )),
-                |ui| {
-                    if primary_pill_button(ui, theme, tr(lang, "Установить", "Install"), true).clicked() {
-                        state.install_runtime_engine("whisper-cli");
-                    }
-                },
-            );
-            inset_divider(ui, theme, 36.0);
-        }
-
-        let speech_models: Vec<_> = state.local_models.iter().filter(|m| m.is_speech).cloned().collect();
-        if speech_models.is_empty() {
-            setting_row(
-                ui,
-                theme,
-                Some(IconKind::Model),
-                tr(lang, "Локальная модель Whisper", "Offline Whisper Model"),
-                Some(tr(lang, "Не установлена. Скачайте Whisper Tiny (~220 МБ ОЗУ)", "Not downloaded yet. Pull Whisper Tiny (~220 MB RAM)")),
-                |ui| {
+                if speech_models.is_empty() {
+                    ui.add_space(6.0);
                     let busy = state.hf_download.is_some();
-                    if primary_pill_button(ui, theme, tr(lang, "Скачать Tiny", "Pull Tiny"), !busy).clicked() {
+                    if primary_pill_button(ui, theme, tr(lang, "Tiny", "Pull Tiny"), !busy).clicked() {
                         state.download_hf_file(
                             "ggerganov/whisper.cpp".into(),
                             dictator_models::HfModelFile {
@@ -170,68 +163,125 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                             },
                         );
                     }
+                }
+                if !has_whisper_bin {
+                    ui.add_space(6.0);
+                    if pill_button(ui, theme, tr(lang, "Уст. CLI", "Install CLI"), false, true).clicked() {
+                        state.install_runtime_engine("whisper-cli");
+                    }
+                }
+            },
+        );
+        for item in &speech_models {
+            inset_divider(ui, theme, 36.0);
+            let active = state.config.whisper_model == item.path.to_string_lossy();
+            let lbl = if active {
+                tr(lang, "Выбрана", "Active")
+            } else {
+                tr(lang, "Выбрать", "Use")
+            };
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Model),
+                &item.id,
+                Some(tr(lang, "Офлайн Whisper", "Offline Whisper model")),
+                |ui| {
+                    if pill_button(ui, theme, lbl, false, !active).clicked() {
+                        state.activate_local_model(item);
+                    }
                 },
             );
-        } else {
-            for (i, item) in speech_models.iter().enumerate() {
-                if i > 0 {
-                    inset_divider(ui, theme, 36.0);
-                }
-                let active = state.config.whisper_model == item.path.to_string_lossy();
-                let lbl = if active {
-                    tr(lang, "Выбрана", "Active")
-                } else {
-                    tr(lang, "Выбрать", "Use")
-                };
-                setting_row(
-                    ui,
-                    theme,
-                    Some(IconKind::Model),
-                    &item.id,
-                    Some(tr(lang, "Офлайн Whisper (без интернета)", "Offline Whisper model")),
-                    |ui| {
-                        if pill_button(ui, theme, lbl, false, !active).clicked() {
-                            state.activate_local_model(item);
-                        }
-                    },
-                );
-            }
         }
     });
 
-    caption(ui, theme, tr(lang, "После диктовки", "After dictation"));
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.set_width(ui.available_width());
+        ui.label(bold_text(tr(lang, "После диктовки", "After dictation"), 12.0, theme.muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let lbl = if state.dictation_more_open {
+                tr(lang, "Скрыть настройки", "Hide options")
+            } else {
+                tr(lang, "Ещё настройки", "More options")
+            };
+            if ui
+                .add(
+                    egui::Button::new(reg_text(lbl, 11.5, theme.muted))
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .clicked()
+            {
+                state.dictation_more_open = !state.dictation_more_open;
+            }
+        });
+    });
+    ui.add_space(4.0);
     card(ui, theme, |ui| {
+        let route_model = if !state.config.fast_model.is_empty() {
+            state.config.fast_model.clone()
+        } else if !state.config.model.is_empty() {
+            state.config.model.clone()
+        } else {
+            state.current_provider().title.to_string()
+        };
+        let cleanup_sub = format!(
+            "{} ({route_model})",
+            tr(
+                lang,
+                "Исправляет пунктуацию и опечатки через модель",
+                "Fixes punctuation and misheard words via"
+            )
+        );
         setting_row(
             ui,
             theme,
             Some(IconKind::Wand),
             tr(lang, "Обработка с ИИ", "Clean up with AI"),
-            Some(tr(lang, "Исправляет ошибки диктовки, сохраняя ваши слова", "Fixes punctuation and phrasing while keeping your words")),
+            Some(&cleanup_sub),
             |ui| {
                 mono_switch(ui, theme, &mut state.dictation_ai_cleanup, true);
             },
         );
-        inset_divider(ui, theme, 36.0);
-
-        setting_row(
-            ui,
-            theme,
-            Some(IconKind::System),
-            tr(lang, "Ещё настройки", "More options"),
-            Some(tr(lang, "Буфер обмена и режим автовставки", "Clipboard restoration and paste mode")),
-            |ui| {
-                let lbl = if state.dictation_more_open {
-                    tr(lang, "Скрыть", "Hide")
-                } else {
-                    tr(lang, "Открыть", "Show")
-                };
-                if pill_button(ui, theme, lbl, false, true).clicked() {
-                    state.dictation_more_open = !state.dictation_more_open;
-                }
-            },
-        );
 
         if state.dictation_more_open {
+            inset_divider(ui, theme, 36.0);
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Dictation),
+                tr(lang, "Звуки диктовки", "Dictation sounds"),
+                Some(tr(lang, "Мягкий сигнал при старте, остановке и вставке текста", "Soft tone when dictation starts, stops, and pastes")),
+                |ui| {
+                    mono_switch(ui, theme, &mut state.config.dictation_sounds, true);
+                },
+            );
+            inset_divider(ui, theme, 36.0);
+            let mut vol = state.config.dictation_sound_volume_pct as f32;
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Gauge),
+                tr(lang, "Громкость сигналов", "Sound volume"),
+                None,
+                |ui| {
+                    if ui
+                        .add_enabled(
+                            state.config.dictation_sounds,
+                            egui::Slider::new(&mut vol, 0.0..=100.0).show_value(false),
+                        )
+                        .changed()
+                    {
+                        state.config.dictation_sound_volume_pct = vol.round().clamp(0.0, 100.0) as u8;
+                    }
+                    ui.add_space(6.0);
+                    if pill_button(ui, theme, tr(lang, "Тест", "Test"), false, state.config.dictation_sounds).clicked() {
+                        state.test_dictation_sound();
+                    }
+                },
+            );
             inset_divider(ui, theme, 36.0);
             setting_row(
                 ui,
@@ -257,7 +307,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         }
     });
 
-    ui.add_space(18.0);
+    ui.add_space(8.0);
     draw_hud_preview(ui, theme, state);
 }
 
@@ -294,7 +344,7 @@ fn draw_hud_preview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 spread: 1,
                 color: Color32::from_black_alpha(if theme.dark { 70 } else { 22 }),
             })
-            .inner_margin(Margin::symmetric(18, 14))
+            .inner_margin(Margin::symmetric(18, 12))
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(bubble_inner_w.max(160.0));
@@ -312,8 +362,8 @@ fn draw_hud_preview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             });
     });
 
-    ui.add_space(12.0);
-    let pill_w = 212.0;
+    ui.add_space(10.0);
+    let pill_w = 228.0;
     let pill_pad = ((avail - pill_w) * 0.5).max(0.0);
     let pill_bg = Color32::from_rgb(15, 15, 17);
     let pill_fg = Color32::WHITE;
@@ -333,7 +383,7 @@ fn draw_hud_preview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 spread: 0,
                 color: Color32::from_black_alpha(38),
             })
-            .inner_margin(Margin::symmetric(14, 7))
+            .inner_margin(Margin::symmetric(14, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     Frame::NONE

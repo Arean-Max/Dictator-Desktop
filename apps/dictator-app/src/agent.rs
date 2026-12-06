@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dictator_dictation::transcribe_local_whisper_with_bin;
 use dictator_guard::sanitize::resolve_under;
+use dictator_guard::ssrf::validate_public_url;
 use dictator_sandbox::{
     host_system_metrics, list_workspace_dir, run_sandboxed, MemoryKind, MemoryStore, SandboxBackend,
     SandboxSpec,
@@ -175,6 +176,53 @@ pub fn agent_tool_definitions() -> Vec<serde_json::Value> {
                     "caption": { "type": "string" }
                 },
                 "required": ["relative"]
+            }),
+        ),
+        tool_def(
+            "web_search",
+            "Search the web when sandbox internet access is enabled.",
+            serde_json::json!({
+                "type": "object",
+                "properties": { "query": { "type": "string" } },
+                "required": ["query"]
+            }),
+        ),
+        tool_def(
+            "fetch_url",
+            "Fetch readable text from a public HTTP/HTTPS URL when internet access is enabled.",
+            serde_json::json!({
+                "type": "object",
+                "properties": { "url": { "type": "string" } },
+                "required": ["url"]
+            }),
+        ),
+        tool_def(
+            "add_task",
+            "Create a persistent task or reminder in local SQLite storage.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string" },
+                    "due": { "type": "string" }
+                },
+                "required": ["title"]
+            }),
+        ),
+        tool_def(
+            "list_tasks",
+            "List saved tasks and reminders from local SQLite storage.",
+            serde_json::json!({
+                "type": "object",
+                "properties": { "include_done": { "type": "boolean" } }
+            }),
+        ),
+        tool_def(
+            "complete_task",
+            "Mark a saved task completed by numeric ID.",
+            serde_json::json!({
+                "type": "object",
+                "properties": { "id": { "type": "integer" } },
+                "required": ["id"]
             }),
         ),
     ]
@@ -485,6 +533,52 @@ async fn execute_single_tool(
                 Err(err) => format!("file error: {err}"),
             }
         }
+        "web_search" => {
+            if !env.internet_access {
+                "internet access is disabled in Computer settings".into()
+            } else {
+                let query = call.args["query"].as_str().unwrap_or("").trim();
+                run_web_search(query).await
+            }
+        }
+        "fetch_url" => {
+            if !env.internet_access {
+                "internet access is disabled in Computer settings".into()
+            } else {
+                let raw_url = call.args["url"].as_str().unwrap_or("").trim();
+                run_fetch_url(raw_url).await
+            }
+        }
+        "add_task" => {
+            let title = call.args["title"].as_str().unwrap_or("").trim();
+            let due = call.args["due"].as_str().unwrap_or("").trim();
+            if title.is_empty() {
+                "empty task title".into()
+            } else {
+                match MemoryStore::open(&env.db_path).and_then(|s| s.add_task(title, due)) {
+                    Ok(id) => format!("created task #{id}: {title}"),
+                    Err(err) => format!("task error: {err}"),
+                }
+            }
+        }
+        "list_tasks" => {
+            let include_done = call.args["include_done"].as_bool().unwrap_or(false);
+            match MemoryStore::open(&env.db_path).and_then(|s| s.list_tasks(include_done, 30)) {
+                Ok(list) => serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()),
+                Err(err) => format!("task list error: {err}"),
+            }
+        }
+        "complete_task" => {
+            let id = call.args["id"].as_i64().unwrap_or(0);
+            if id <= 0 {
+                "invalid task id".into()
+            } else {
+                match MemoryStore::open(&env.db_path).and_then(|s| s.complete_task(id)) {
+                    Ok(()) => format!("completed task #{id}"),
+                    Err(err) => format!("complete task error: {err}"),
+                }
+            }
+        }
         other => format!("unknown tool: {other}"),
     };
     if let Ok(store) = MemoryStore::open(&env.db_path) {
@@ -612,4 +706,112 @@ fn parse_pcm16_wav(bytes: &[u8]) -> Vec<f32> {
         off = off.saturating_add(sz);
     }
     Vec::new()
+}
+
+async fn run_web_search(query: &str) -> String {
+    if query.is_empty() {
+        return "empty query".into();
+    }
+    let encoded: String = query
+        .bytes()
+        .flat_map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => vec![b as char],
+            b' ' => vec!['+'],
+            _ => format!("%{:02X}", b).chars().collect(),
+        })
+        .collect();
+    let url = format!("https://html.duckduckgo.com/html/?q={encoded}");
+    run_fetch_url(&url).await
+}
+
+async fn run_fetch_url(raw_url: &str) -> String {
+    if let Err(err) = validate_public_url(raw_url) {
+        return format!("blocked url: {err}");
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("DictatorDesktop/0.1")
+        .build()
+    else {
+        return "http client error".into();
+    };
+    let resp = match client.get(raw_url).send().await {
+        Ok(r) => r,
+        Err(err) => return format!("fetch error: {err}"),
+    };
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    let cleaned = strip_html_text(&text);
+    let cap: String = cleaned.chars().take(6000).collect();
+    format!("HTTP {status}\n{cap}")
+}
+
+fn strip_html_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len().min(8192));
+    let mut in_tag = false;
+    let mut skip_block = false;
+    let lower = html.to_lowercase();
+    let bytes = html.as_bytes();
+    let lbytes = lower.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if !in_tag && lbytes[i..].starts_with(b"<script") {
+            skip_block = true;
+            in_tag = true;
+        } else if !in_tag && lbytes[i..].starts_with(b"<style") {
+            skip_block = true;
+            in_tag = true;
+        } else if skip_block && lbytes[i..].starts_with(b"</script") {
+            skip_block = false;
+            in_tag = true;
+        } else if skip_block && lbytes[i..].starts_with(b"</style") {
+            skip_block = false;
+            in_tag = true;
+        } else if bytes[i] == b'<' {
+            in_tag = true;
+        } else if bytes[i] == b'>' {
+            in_tag = false;
+            if !skip_block && !out.ends_with(' ') && !out.ends_with('\n') {
+                out.push(' ');
+            }
+        } else if !in_tag && !skip_block {
+            let ch = html[i..].chars().next().unwrap_or(' ');
+            i += ch.len_utf8();
+            if ch == '\r' {
+                continue;
+            }
+            if ch == '\n' {
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            } else if ch.is_whitespace() {
+                if !out.ends_with(' ') && !out.ends_with('\n') {
+                    out.push(' ');
+                }
+            } else {
+                out.push(ch);
+            }
+            continue;
+        }
+        i += 1;
+    }
+    out.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .trim()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_html_text;
+
+    #[test]
+    fn strip_html_extracts_clean_text() {
+        let html = "<html><head><style>body{color:red}</style></head><body><h1>Title &amp; More</h1><script>alert(1)</script><p>Hello</p></body></html>";
+        assert_eq!(strip_html_text(html), "Title & More Hello");
+    }
 }
