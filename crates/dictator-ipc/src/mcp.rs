@@ -41,7 +41,7 @@ pub fn handle_mcp_request(req: &Value, status_summary: &Value) -> Option<Value> 
         "initialize" => json!({
             "protocolVersion": "2024-11-05",
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "dictator", "version": "0.1.0" }
+            "serverInfo": { "name": "dictator", "version": env!("CARGO_PKG_VERSION") }
         }),
         "tools/list" => json!({
             "tools": [

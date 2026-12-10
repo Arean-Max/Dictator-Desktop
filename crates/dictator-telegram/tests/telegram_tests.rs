@@ -18,6 +18,7 @@ fn pairing_and_intake_enforce_strict_owner_isolation() {
         update_id: 1,
         sender_id: 99,
         chat_id: 99,
+        thread_id: None,
         chat_type: "private".into(),
         is_bot: false,
         is_edit: false,
