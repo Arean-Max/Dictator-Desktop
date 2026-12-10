@@ -4,7 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dictator_core::CoreError;
 
-use crate::audio::{encode_wav_pcm16, voiced_seconds};
+use crate::audio::{encode_wav_pcm16, voiced_seconds, wav_byte_count, MAX_WHISPER_WAV_BYTES};
+use crate::history::normalize_whisper_lang_code;
 
 struct TempFileGuard(PathBuf);
 
@@ -28,8 +29,22 @@ pub fn transcribe_local_whisper_with_bin(
     language: &str,
     binary: Option<&Path>,
 ) -> Result<String, CoreError> {
+    transcribe_local_whisper_with_hints(samples, model_path, language, &[], &[], binary)
+}
+
+pub fn transcribe_local_whisper_with_hints(
+    samples: &[f32],
+    model_path: &Path,
+    language: &str,
+    shortlist: &[String],
+    hints: &[String],
+    binary: Option<&Path>,
+) -> Result<String, CoreError> {
     if voiced_seconds(samples) < 0.15 {
         return Ok(String::new());
+    }
+    if wav_byte_count(samples.len()) > MAX_WHISPER_WAV_BYTES {
+        return Err(CoreError::Config("The dictation is too long for Whisper.".into()));
     }
     if !model_path.exists() {
         return Err(CoreError::Config("whisper model file not downloaded".into()));
@@ -42,8 +57,31 @@ pub fn transcribe_local_whisper_with_bin(
         Some(p) if p.is_file() => p.to_path_buf(),
         _ => find_whisper_binary().ok_or_else(|| CoreError::Config("whisper-cli binary not found in PATH or bin dir".into()))?,
     };
+    let effective_lang = {
+        let primary = normalize_whisper_lang_code(language);
+        if primary == "auto" && shortlist.len() == 1 {
+            normalize_whisper_lang_code(&shortlist[0])
+        } else {
+            primary
+        }
+    };
     let mut cmd = Command::new(&bin);
-    cmd.args(["-m", &model_path.to_string_lossy(), "-f", &wav_path.to_string_lossy(), "-l", language, "--no-timestamps", "-nt"]);
+    cmd.args([
+        "-m",
+        &model_path.to_string_lossy(),
+        "-f",
+        &wav_path.to_string_lossy(),
+        "-l",
+        &effective_lang,
+        "--no-timestamps",
+        "-nt",
+    ]);
+    if !hints.is_empty() {
+        let prompt: String = hints.iter().take(40).cloned().collect::<Vec<_>>().join(", ");
+        if !prompt.is_empty() {
+            cmd.args(["--prompt", &prompt]);
+        }
+    }
     if let Some(parent) = bin.parent()
         && !parent.as_os_str().is_empty()
     {
