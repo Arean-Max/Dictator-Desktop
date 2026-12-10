@@ -22,6 +22,14 @@ impl ModelProvider {
             entry("anthropic", "Claude (Anthropic)", "https://api.anthropic.com/v1", false),
             entry("openai", "OpenAI", "https://api.openai.com/v1", false),
             entry("xai", "Grok (xAI)", "https://api.x.ai/v1", false),
+            ModelProvider {
+                id: "custom".into(),
+                title: "Custom Endpoint".into(),
+                base_url: String::new(),
+                default_model: String::new(),
+                is_local: false,
+                is_custom: true,
+            },
         ]
     }
 
@@ -31,7 +39,7 @@ impl ModelProvider {
 
     pub fn normalize_custom_url(raw: &str) -> Option<String> {
         let mut s = raw.trim().trim_end_matches('/').to_string();
-        for suffix in ["/chat/completions", "/completions", "/models"] {
+        for suffix in ["/chat/completions", "/completions", "/responses", "/models"] {
             if s.to_ascii_lowercase().ends_with(suffix) {
                 s.truncate(s.len() - suffix.len());
             }

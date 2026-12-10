@@ -19,6 +19,8 @@ pub enum HealthStatus {
 pub struct ModelProbeResult {
     pub status: HealthStatus,
     pub models: Vec<String>,
+    #[serde(default)]
+    pub detected_context_window: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -28,12 +30,29 @@ struct OpenAiModelsResponse {
 }
 
 #[derive(Deserialize)]
+struct OpenAiModelMeta {
+    n_ctx_train: Option<u32>,
+}
+
+#[derive(Deserialize)]
 struct OpenAiModelItem {
     id: String,
+    context_length: Option<u32>,
+    max_model_len: Option<u32>,
+    max_context_length: Option<u32>,
+    meta: Option<OpenAiModelMeta>,
 }
 
 pub async fn probe_provider_models(provider: &ModelProvider, base_url: &str, api_key: &str) -> Result<ModelProbeResult, CoreError> {
-    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let trimmed_base = base_url.trim_end_matches('/');
+    if trimmed_base.is_empty() {
+        return Ok(ModelProbeResult {
+            status: HealthStatus::NotRunning,
+            models: Vec::new(),
+            detected_context_window: None,
+        });
+    }
+    let url = format!("{trimmed_base}/models");
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))
         .build()
@@ -43,19 +62,80 @@ pub async fn probe_provider_models(provider: &ModelProvider, base_url: &str, api
         req = req.header(k, v);
     }
     let Ok(resp) = req.send().await else {
-        return Ok(ModelProbeResult { status: HealthStatus::NotRunning, models: Vec::new() });
+        return Ok(ModelProbeResult {
+            status: HealthStatus::NotRunning,
+            models: Vec::new(),
+            detected_context_window: None,
+        });
     };
     let status = resp.status().as_u16();
     if status == 401 || status == 403 {
-        return Ok(ModelProbeResult { status: HealthStatus::Rejected(status), models: Vec::new() });
+        return Ok(ModelProbeResult {
+            status: HealthStatus::Rejected(status),
+            models: Vec::new(),
+            detected_context_window: None,
+        });
     }
     if status != 200 {
-        return Ok(ModelProbeResult { status: HealthStatus::NotRunning, models: Vec::new() });
+        return Ok(ModelProbeResult {
+            status: HealthStatus::NotRunning,
+            models: Vec::new(),
+            detected_context_window: None,
+        });
     }
     let body: OpenAiModelsResponse = resp.json().await.unwrap_or(OpenAiModelsResponse { data: Vec::new() });
+    let advertised = body
+        .data
+        .iter()
+        .filter_map(|m| {
+            [
+                m.context_length,
+                m.max_model_len,
+                m.max_context_length,
+                m.meta.as_ref().and_then(|meta| meta.n_ctx_train),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|&n| n > 0)
+            .min()
+        })
+        .next();
     let models: Vec<String> = body.data.into_iter().map(|m| m.id).collect();
+    let active_ctx = probe_props_context(&client, trimmed_base, provider, api_key).await;
+    let detected_context_window = match (advertised, active_ctx) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
     let health = if models.is_empty() { HealthStatus::NoModelsLoaded } else { HealthStatus::Ok };
-    Ok(ModelProbeResult { status: health, models })
+    Ok(ModelProbeResult {
+        status: health,
+        models,
+        detected_context_window,
+    })
+}
+
+async fn probe_props_context(
+    client: &reqwest::Client,
+    trimmed_base: &str,
+    provider: &ModelProvider,
+    api_key: &str,
+) -> Option<u32> {
+    let root = trimmed_base.strip_suffix("/v1").unwrap_or(trimmed_base);
+    let mut req = client.get(format!("{root}/props")).timeout(Duration::from_secs(2));
+    for (k, v) in provider.auth_headers(api_key) {
+        req = req.header(k, v);
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let val: serde_json::Value = resp.json().await.ok()?;
+    val["default_generation_settings"]["n_ctx"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| n > 0)
 }
 
 pub struct LocalLlamaServer {
