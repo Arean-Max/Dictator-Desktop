@@ -506,6 +506,31 @@ fn draw_cloud_key_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             }
         });
+        if state.config.provider == "openai" {
+            inset_divider(ui, theme, 0.0);
+            let meta = &state.config.chatgpt_meta;
+            let meta_sub = if meta.reauthorizes_same_account() {
+                format!(
+                    "{}: {}",
+                    tr(lang, "Привязана сессия", "Linked session"),
+                    if meta.email.is_empty() { meta.client_id.as_str() } else { meta.email.as_str() }
+                )
+            } else {
+                tr(lang, "Чистый вход без привязки к прошлому workspace", "Clean session registration (any ChatGPT account/workspace)").to_string()
+            };
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::OpenAi),
+                tr(lang, "Сброс OAuth-регистрации ChatGPT", "Switch / Reset ChatGPT Account"),
+                Some(&meta_sub),
+                |ui| {
+                    if pill_button(ui, theme, tr(lang, "Сбросить привязку", "Reset Account"), true, true).clicked() {
+                        state.reset_chatgpt_account();
+                    }
+                },
+            );
+        }
     });
 }
 

@@ -74,10 +74,19 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         }
     }
 
-    if let Some((summary, _)) = state.chat_pending.clone() {
+    let queue_len = state.chat_pending_queue.len();
+    if let Some(confirm) = state.chat_pending_queue.front().cloned() {
         card(ui, theme, |ui| {
-            ui.label(RichText::new(tr(lang, "Требуется подтверждение действия", "Action confirmation required")).size(12.5).strong().color(theme.text));
-            ui.label(RichText::new(&summary).size(12.0).color(theme.muted));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr(lang, "Требуется подтверждение действия", "Action confirmation required")).size(12.5).strong().color(theme.text));
+                if queue_len > 1 {
+                    ui.label(RichText::new(format!("1 / {queue_len}")).size(11.5).strong().color(theme.muted));
+                }
+            });
+            if let Some(warn) = &confirm.update_host_warning {
+                ui.label(RichText::new(warn).size(11.5).color(theme.danger));
+            }
+            ui.label(RichText::new(&confirm.summary).size(12.0).color(theme.muted));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if primary_pill_button(ui, theme, tr(lang, "Разрешить", "Allow"), !state.chat_busy).clicked() {
@@ -85,6 +94,9 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
                 if pill_button(ui, theme, tr(lang, "Отклонить", "Deny"), true, !state.chat_busy).clicked() {
                     state.approve_chat_tool(false);
+                }
+                if pill_button(ui, theme, tr(lang, "Никогда для инструмента", "Never"), true, !state.chat_busy).clicked() {
+                    state.deny_chat_tool_never();
                 }
             });
         });

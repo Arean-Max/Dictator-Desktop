@@ -5,11 +5,11 @@ use eframe::egui::{self, Ui};
 use crate::icons::IconKind;
 use crate::l10n::tr;
 use crate::section::Section;
-use crate::state::{AppState, ModalState};
+use crate::state::{AppState, DeepMemoryInstallState, ModalState};
 use crate::theme::MonoTheme;
 use crate::widgets::{
     caption, card, choice_tabs, inset_divider, mono_switch, note, page_header, pill_button,
-    primary_pill_button, segmented_tabs, setting_row,
+    primary_pill_button, progress_meter, segmented_tabs, setting_row,
 };
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -22,6 +22,18 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         tr(lang, "Что агент знает о вас из каждого диалога.", "What the agent knows about you across conversations."),
     );
 
+    if state.config.is_remote_backend() {
+        note(
+            ui,
+            theme,
+            tr(
+                lang,
+                "Удалённый агент Hermes (Remote SSH) управляет локальным контекстом отдельно: установка Deep Memory и фоновый просмотр на этом экране отключены.",
+                "Remote SSH mode active: Deep Memory installation and memory review are disabled while using a remote Hermes backend.",
+            ),
+        );
+    }
+
     card(ui, theme, |ui| {
         setting_row(
             ui,
@@ -30,9 +42,45 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             tr(lang, "Локальная SQLite-память", "Embedded Deep Memory"),
             Some(tr(lang, "Встроенная FTS-база без Java и фоновых Python-демонов", "Zero JVM or Python overhead, instant encrypted SQLite index")),
             |ui| {
-                mono_switch(ui, theme, &mut state.memory_deep_enabled, true);
+                mono_switch(ui, theme, &mut state.memory_deep_enabled, !state.config.is_remote_backend());
             },
         );
+        inset_divider(ui, theme, 36.0);
+        match state.deep_memory_install.clone() {
+            DeepMemoryInstallState::Installing { progress, stage } => {
+                setting_row(ui, theme, None, tr(lang, "Установка Deep Memory", "Installing Deep Memory"), Some(&stage), |ui| {
+                    progress_meter(ui, theme, progress, 120.0);
+                });
+            }
+            DeepMemoryInstallState::Failed(err) => {
+                setting_row(ui, theme, None, tr(lang, "Ошибка установки", "Install Failed"), Some(&err), |ui| {
+                    if primary_pill_button(ui, theme, tr(lang, "Повторить", "Try Again"), !state.config.is_remote_backend()).clicked() {
+                        state.start_deep_memory_install();
+                    }
+                });
+            }
+            DeepMemoryInstallState::NotInstalled => {
+                setting_row(ui, theme, None, tr(lang, "Индекс SQLite не инициализирован", "Deep Memory Not Installed"), None, |ui| {
+                    if primary_pill_button(ui, theme, tr(lang, "Установить", "Install"), !state.config.is_remote_backend()).clicked() {
+                        state.start_deep_memory_install();
+                    }
+                });
+            }
+            DeepMemoryInstallState::Installed => {
+                setting_row(
+                    ui,
+                    theme,
+                    None,
+                    tr(lang, "Состояние индекса", "Index Status"),
+                    Some(tr(lang, "Готов · SQLite FTS активен", "Ready · Encrypted SQLite index active")),
+                    |ui| {
+                        if pill_button(ui, theme, tr(lang, "Переиндексировать", "Re-verify"), false, !state.config.is_remote_backend()).clicked() {
+                            state.start_deep_memory_install();
+                        }
+                    },
+                );
+            }
+        }
     });
     note(
         ui,

@@ -41,20 +41,33 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             tr(lang, "Локальный инференс и речь", "Local LLM & Speech Engines"),
             Some(&runtime_sub),
             |ui| {
-                if !llama_ok && pill_button(ui, theme, tr(lang, "Скачать llama.cpp", "Install llama.cpp"), false, true).clicked() {
+                let can_install = !state.config.is_remote_backend();
+                if !llama_ok && pill_button(ui, theme, tr(lang, "Скачать llama.cpp", "Install llama.cpp"), false, can_install).clicked() {
                     state.install_runtime_engine("llama-server");
                 }
-                if !whisper_ok && pill_button(ui, theme, tr(lang, "Скачать Whisper", "Install Whisper"), false, true).clicked() {
+                if !whisper_ok && pill_button(ui, theme, tr(lang, "Скачать Whisper", "Install Whisper"), false, can_install).clicked() {
                     state.install_runtime_engine("whisper-cli");
                 }
                 if llama_ok && whisper_ok {
-                    if pill_button(ui, theme, tr(lang, "Обновить кэш", "Refresh"), false, true).clicked() {
+                    if pill_button(ui, theme, tr(lang, "Обновить кэш", "Refresh"), false, can_install).clicked() {
                         state.refresh_local_models();
                         state.notice = Some(tr(lang, "Локальные движки проверены", "Runtime engines verified").into());
                     }
                 }
             },
         );
+        if state.config.is_remote_backend() {
+            inset_divider(ui, theme, 36.0);
+            ui.label(
+                eframe::egui::RichText::new(tr(
+                    lang,
+                    "Обновления локального агента, движков и речи отключены в режиме Remote SSH.",
+                    "Local engine, voice, and agent updates are disabled in Remote SSH mode.",
+                ))
+                .size(11.5)
+                .color(theme.muted),
+            );
+        }
         inset_divider(ui, theme, 36.0);
 
         setting_row(

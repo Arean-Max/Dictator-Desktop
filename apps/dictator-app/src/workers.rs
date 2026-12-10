@@ -18,13 +18,16 @@ use dictator_telegram::{
 use dictator_vault::SecretVault;
 
 use crate::agent::{
-    resume_agent_turn, run_agent_turn, transcribe_voice_bytes, AgentEnv, AgentTurnOutcome,
-    PausedAgentTurn,
+    resume_agent_turn, resume_agent_turn_with_reason, run_agent_turn, transcribe_voice_bytes,
+    AgentEnv, AgentTurnOutcome, PausedAgentTurn,
 };
 use crate::desktop_os::{
     apply_dictation_output, play_dictation_tone, spawn_hotkey_watcher, spawn_windows_tray,
 };
-use crate::state::{AppEvent, AppState, BotEvent, ChatMessage, DownloadState};
+use crate::state::{
+    AppEvent, AppState, BotEvent, ChatMessage, DeepMemoryInstallState, DownloadState,
+    PendingChatConfirm,
+};
 
 impl AppState {
     pub fn start_background_services(&mut self) {
@@ -73,6 +76,8 @@ impl AppState {
             custom_sends_effort: self.config.custom_sends_effort,
             reasoning_effort: self.config.reasoning_effort,
             prompt_cache_key: Some(format!("dictator-{}", self.config.provider)),
+            remote_mode: self.config.is_remote_backend(),
+            remote_token: zeroize::Zeroizing::new(self.remote_proxy_bearer_token()),
         }
     }
 
@@ -396,10 +401,18 @@ impl AppState {
             .filter(|p| p.enabled)
             .map(|p| (p.title.to_string(), p.summary.to_string()))
             .collect();
+        let phone_api_key = self.read_vault_secret(self.config.phone_provider.secret_name());
+        let phone_from = self
+            .config
+            .phone_from_by_provider
+            .get(self.config.phone_provider.as_str())
+            .cloned()
+            .filter(|s| !s.trim().is_empty());
         AgentEnv {
             workspace: self.paths.data_dir.clone(),
             db_path: self.paths.db_file(),
             backend: self.backend,
+            execution_backend: self.config.backend,
             internet_access: self.config.internet_access,
             sandbox_memory_mb: self.config.sandbox_memory_mb,
             auto_approve: self.config.auto_approve,
@@ -414,6 +427,12 @@ impl AppState {
             is_tainted_session: false,
             enabled_plugins_summary,
             custom_instructions: self.config.custom_instructions.clone(),
+            tool_rules: self.config.tool_rules.clone(),
+            phone_provider: self.config.phone_provider,
+            phone_api_key,
+            phone_from,
+            language: self.config.language,
+            update_window_open: self.update_window.is_open(),
         }
     }
 
@@ -424,7 +443,6 @@ impl AppState {
         }
         self.chat_input.clear();
         self.chat_error = None;
-        self.chat_pending = None;
         self.chat_busy = true;
         self.chat_messages.push(ChatMessage { role: "user".into(), content: prompt });
         self.llama_server.lock().unwrap_or_else(|e| e.into_inner()).touch();
@@ -448,17 +466,122 @@ impl AppState {
     }
 
     pub fn approve_chat_tool(&mut self, approved: bool) {
-        let Some((_, paused)) = self.chat_pending.take() else {
+        self.resolve_chat_confirm(approved, false);
+    }
+
+    pub fn deny_chat_tool_never(&mut self) {
+        self.resolve_chat_confirm(false, true);
+    }
+
+    pub fn resolve_chat_confirm(&mut self, approved: bool, remember_never: bool) {
+        let Some(confirm) = self.chat_pending_queue.pop_front() else {
             return;
         };
+        if remember_never {
+            self.config.tool_rules.insert(confirm.tool_name.clone(), "never".into());
+            self.record_activity("guard", "ok", &format!("set {} rule to Never", confirm.tool_name));
+        }
         if self.chat_busy {
             return;
         }
         self.chat_busy = true;
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let res = resume_agent_turn(paused, approved, false).await;
+            let res = resume_agent_turn_with_reason(confirm.paused, approved, remember_never, false).await;
             let _ = tx.send(AppEvent::ChatTurnDone(res));
+        });
+    }
+
+    pub fn switch_phone_provider(&mut self, next: dictator_core::PhoneCallProviderId) {
+        if self.config.phone_provider == next {
+            return;
+        }
+        self.config.phone_provider = next;
+        self.phone_from_input = self
+            .config
+            .phone_from_by_provider
+            .get(next.as_str())
+            .cloned()
+            .unwrap_or_default();
+        self.phone_test_status = None;
+        self.chat_pending_queue.retain(|c| c.tool_name != "phone_call");
+    }
+
+    pub fn validate_active_phone_key(&mut self) {
+        if self.phone_testing {
+            return;
+        }
+        let provider = self.config.phone_provider;
+        let Some(key) = self.read_vault_secret(provider.secret_name()) else {
+            self.error = Some(format!("Save {} in SecretVault first", provider.secret_name()));
+            return;
+        };
+        self.phone_testing = true;
+        self.phone_test_status = Some("Checking...".into());
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let res = dictator_models::validate_phone_key(provider, &key).await;
+            let _ = tx.send(AppEvent::PhoneKeyValidated(res));
+        });
+    }
+
+    pub fn generate_remote_credentials(&mut self) {
+        let (agent_key, proxy_token) = self.new_remote_pair_secrets();
+        {
+            let guard = self.vault.read().unwrap_or_else(|e| e.into_inner());
+            if let Some(v) = guard.as_ref() {
+                let _ = v.set("REMOTE_AGENT_KEY", &agent_key);
+                let _ = v.set("REMOTE_PROXY_TOKEN", &proxy_token);
+            }
+        }
+        self.remote_credentials_script = dictator_sandbox::build_remote_credentials_script(
+            &agent_key,
+            &proxy_token,
+            self.config.remote_agent_port,
+            self.config.remote_proxy_port,
+        );
+        self.sync_proxy_target();
+        self.record_activity("remote", "ok", "generated remote SSH credentials script");
+        self.notice = Some("Generated remote SSH credentials script".into());
+    }
+
+    pub fn reset_chatgpt_account(&mut self) {
+        self.config.chatgpt_meta.clear_for_account_switch();
+        {
+            let guard = self.vault.read().unwrap_or_else(|e| e.into_inner());
+            if let Some(v) = guard.as_ref() {
+                let _ = v.remove("CHATGPT_OAUTH_TOKEN");
+                let _ = v.remove("CHATGPT_REGISTRATION_JSON");
+            }
+        }
+        self.sync_proxy_target();
+        self.record_activity("chatgpt", "ok", "cleared ChatGPT OAuth session metadata");
+        self.notice = Some("Cleared ChatGPT account registration so next sign-in can pick any account".into());
+    }
+
+    pub fn start_deep_memory_install(&mut self) {
+        if self.config.is_remote_backend() {
+            self.error = Some("Deep Memory cannot be installed in Remote SSH mode".into());
+            return;
+        }
+        if matches!(self.deep_memory_install, DeepMemoryInstallState::Installing { .. }) {
+            return;
+        }
+        self.deep_memory_install = DeepMemoryInstallState::Installing {
+            progress: 0.15,
+            stage: "Preparing SQLite FTS index...".into(),
+        };
+        let db_path = self.paths.db_file();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let _ = tx.send(AppEvent::DeepMemoryProgress {
+                progress: 0.5,
+                stage: "Initializing local tables...".into(),
+            });
+            let res = dictator_sandbox::MemoryStore::open(&db_path)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            let _ = tx.send(AppEvent::DeepMemoryDone(res));
         });
     }
 
@@ -779,7 +902,17 @@ impl AppState {
                         self.refresh_workspace_files();
                     }
                     Ok(AgentTurnOutcome::NeedsConfirmation { summary, paused }) => {
-                        self.chat_pending = Some((summary, paused));
+                        self.chat_confirm_seq = self.chat_confirm_seq.saturating_add(1);
+                        let id = self.chat_confirm_seq;
+                        let tool_name = paused.confirm_tool_name();
+                        let update_host_warning = paused.update_host_warning();
+                        self.chat_pending_queue.push_back(PendingChatConfirm {
+                            id,
+                            tool_name,
+                            summary,
+                            update_host_warning,
+                            paused,
+                        });
                     }
                     Err(err) => self.chat_error = Some(err),
                 }
@@ -902,12 +1035,43 @@ impl AppState {
                 }
                 Err(err) => self.error = Some(format!("MCP {server_name}: {err}")),
             },
-            AppEvent::EngineInstalled { engine, result } => match result {
-                Ok(msg) => {
-                    self.record_activity("engine", "ok", &msg);
-                    self.notice = Some(format!("{engine} ready in bin dir"));
+            AppEvent::EngineInstalled { engine, result } => {
+                self.update_window.close();
+                match result {
+                    Ok(msg) => {
+                        self.record_activity("engine", "ok", &msg);
+                        self.notice = Some(format!("{engine} ready in bin dir"));
+                    }
+                    Err(err) => self.error = Some(err),
                 }
-                Err(err) => self.error = Some(err),
+            }
+            AppEvent::PhoneKeyValidated(res) => {
+                self.phone_testing = false;
+                match res {
+                    Ok(status) => {
+                        self.phone_test_status = Some(status.clone());
+                        self.notice = Some(status);
+                    }
+                    Err(err) => {
+                        self.phone_test_status = Some(err.clone());
+                        self.error = Some(err);
+                    }
+                }
+            }
+            AppEvent::DeepMemoryProgress { progress, stage } => {
+                self.deep_memory_install = DeepMemoryInstallState::Installing { progress, stage };
+            }
+            AppEvent::DeepMemoryDone(res) => match res {
+                Ok(()) => {
+                    self.deep_memory_install = DeepMemoryInstallState::Installed;
+                    self.memory_store = dictator_sandbox::MemoryStore::open(&self.paths.db_file()).ok();
+                    self.reload_memories();
+                    self.notice = Some("Deep Memory ready".into());
+                }
+                Err(err) => {
+                    self.deep_memory_install = DeepMemoryInstallState::Failed(err.clone());
+                    self.error = Some(err);
+                }
             },
             AppEvent::BotUpdated(bot_ev) => self.handle_bot_event(bot_ev),
         }

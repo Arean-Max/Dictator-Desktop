@@ -1,4 +1,4 @@
-use dictator_core::{ReasoningEffort, ThemeMode, UiLanguage};
+use dictator_core::{AgentBackend, PhoneCallProviderId, ReasoningEffort, ThemeMode, UiLanguage};
 use dictator_guard::ActionRule;
 use eframe::egui::Ui;
 
@@ -25,6 +25,11 @@ enum FeatureKind {
     ReasoningEffortSelector,
     ToggleCustomSendsEffort,
     SavedMessagesRuleSelector,
+    PhoneProviderSelector,
+    ConnectSpeko,
+    ToggleRemoteBackend,
+    InstallDeepMemory,
+    ResetChatGptAccount,
     ToggleDictationLive,
     ToggleDictateAnywhere,
     CycleHotkey,
@@ -253,6 +258,51 @@ const FEATURES: &[FeatureSpec] = &[
         sub_en: "Configure Allow / Ask / Never for reading Saved Messages in Telegram",
         keywords: "saved messages избранное telegram permission rule",
         kind: FeatureKind::SavedMessagesRuleSelector,
+    },
+    FeatureSpec {
+        icon: IconKind::Phone,
+        title_ru: "Провайдер звонков (Bland AI / Speko)",
+        title_en: "Phone Calls Provider (Bland AI / Speko)",
+        sub_ru: "Выбирает сервис для исходящих звонков на вкладке Плагины",
+        sub_en: "Choose active voice call backend in Plugins",
+        keywords: "phone call bland speko звонки телефон провайдер",
+        kind: FeatureKind::PhoneProviderSelector,
+    },
+    FeatureSpec {
+        icon: IconKind::Speko,
+        title_ru: "Подключить Speko MCP",
+        title_en: "Connect Speko MCP",
+        sub_ru: "Подключает https://dictator.speko.ai/mcp для озвучки, звонков и секретаря",
+        sub_en: "Pre-fills Speko online MCP endpoint in Plugins",
+        keywords: "speko mcp voice calls narration звонки озвучка",
+        kind: FeatureKind::ConnectSpeko,
+    },
+    FeatureSpec {
+        icon: IconKind::Terminal,
+        title_ru: "Удалённый агент по SSH (Remote Hermes)",
+        title_en: "Remote Hermes Backend (SSH)",
+        sub_ru: "Переключает выполнение между локальной песочницей и SSH-хостом",
+        sub_en: "Toggle Local Sandbox vs Remote SSH tunnel execution",
+        keywords: "remote ssh hermes tunnel backend удаленный",
+        kind: FeatureKind::ToggleRemoteBackend,
+    },
+    FeatureSpec {
+        icon: IconKind::Memory,
+        title_ru: "Установить Deep Memory",
+        title_en: "Install / Re-verify Deep Memory",
+        sub_ru: "Запускает инициализацию локального индекса памяти SQLite",
+        sub_en: "Initialize or verify embedded SQLite Deep Memory index",
+        keywords: "deep memory sqlite install index память",
+        kind: FeatureKind::InstallDeepMemory,
+    },
+    FeatureSpec {
+        icon: IconKind::OpenAi,
+        title_ru: "Сбросить сессию аккаунта ChatGPT",
+        title_en: "Reset ChatGPT Account Registration",
+        sub_ru: "Очищает registration/host_id для входа в другой аккаунт или workspace",
+        sub_en: "Clear saved ChatGPT client/workspace linkage before switching accounts",
+        keywords: "chatgpt oauth switch account workspace reset смена аккаунта",
+        kind: FeatureKind::ResetChatGptAccount,
     },
     FeatureSpec {
         icon: IconKind::Dictation,
@@ -703,6 +753,50 @@ fn draw_feature_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, spec: &
                         _ => ActionRule::Ask,
                     };
                     state.save_telegram_state();
+                }
+            }
+            FeatureKind::PhoneProviderSelector => {
+                let mut idx = match state.config.phone_provider {
+                    PhoneCallProviderId::Bland => 0,
+                    PhoneCallProviderId::Speko => 1,
+                };
+                if choice_tabs(ui, theme, &["Bland AI", "Speko"], &mut idx) {
+                    let next = if idx == 1 {
+                        PhoneCallProviderId::Speko
+                    } else {
+                        PhoneCallProviderId::Bland
+                    };
+                    state.switch_phone_provider(next);
+                }
+            }
+            FeatureKind::ConnectSpeko => {
+                if primary_pill_button(ui, theme, tr(lang, "Подключить", "Connect"), true).clicked() {
+                    state.mcp_name_input = "speko".into();
+                    state.mcp_url_input = "https://dictator.speko.ai/mcp".into();
+                    state.mcp_command_input.clear();
+                    state.plugins_tab = 0;
+                    state.section = Section::Plugins;
+                }
+            }
+            FeatureKind::ToggleRemoteBackend => {
+                let mut idx = usize::from(state.config.is_remote_backend());
+                if choice_tabs(ui, theme, &[tr(lang, "Локальный", "Local"), "Remote SSH"], &mut idx) {
+                    state.config.backend = if idx == 1 {
+                        AgentBackend::Remote
+                    } else {
+                        AgentBackend::Local
+                    };
+                }
+            }
+            FeatureKind::InstallDeepMemory => {
+                if primary_pill_button(ui, theme, tr(lang, "Запустить", "Install"), !state.config.is_remote_backend()).clicked() {
+                    state.start_deep_memory_install();
+                    state.section = Section::Memory;
+                }
+            }
+            FeatureKind::ResetChatGptAccount => {
+                if pill_button(ui, theme, tr(lang, "Сбросить", "Reset"), true, true).clicked() {
+                    state.reset_chatgpt_account();
                 }
             }
             FeatureKind::ToggleDictationLive => {

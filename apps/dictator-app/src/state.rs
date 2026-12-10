@@ -1,19 +1,22 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use dictator_core::{AppPaths, HarnessConfig, Journal, UsageCounter};
+use dictator_core::{rotate_backup_file, AppPaths, HarnessConfig, Journal, UsageCounter};
 use dictator_dictation::{AudioCapture, DotScopeSimulation, DotScopeTuning};
-use dictator_guard::{RememberedAnswers, TelegramPolicy};
+use dictator_guard::{
+    migrate_never_to_tool_rules, RememberedAnswers, TelegramPolicy, UpdateNetworkWindow,
+};
 use dictator_models::{
     scan_local_models, HealthStatus, HfModelFile, HfRepoSummary, LocalLlamaServer,
-    LocalModelFile, ModelProvider,
+    LocalModelFile, ModelProvider, PhoneCallsLedger,
 };
 use dictator_proxy::ProxyState;
 use dictator_sandbox::{
-    detect_backend, host_memory_stats, host_system_metrics, ActivityEntry, HostStats, MemoryKind,
-    MemoryRecord, MemoryStore, SandboxBackend, SandboxOutput, SystemMetrics,
+    default_home_dir, detect_backend, ensure_workspace_opencode_config, generate_hex_secret_64,
+    host_memory_stats, host_system_metrics, parse_ssh_config_aliases, ActivityEntry, HostStats,
+    MemoryKind, MemoryRecord, MemoryStore, SandboxBackend, SandboxOutput, SystemMetrics,
 };
 use dictator_telegram::{BotOwner, BotPairing};
 use dictator_vault::SecretVault;
@@ -87,6 +90,23 @@ pub enum ModalState {
 }
 
 #[derive(Debug, Clone)]
+pub struct PendingChatConfirm {
+    pub id: u64,
+    pub tool_name: String,
+    pub summary: String,
+    pub update_host_warning: Option<String>,
+    pub paused: crate::agent::PausedAgentTurn,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeepMemoryInstallState {
+    NotInstalled,
+    Installing { progress: f32, stage: String },
+    Installed,
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
 pub struct AppUpdateInfo {
     pub latest_tag: String,
     pub release_url: String,
@@ -141,6 +161,9 @@ pub enum AppEvent {
     UpdateChecked(Result<AppUpdateInfo, String>),
     McpProbed { server_name: String, tools: Result<Vec<String>, String> },
     EngineInstalled { engine: String, result: Result<String, String> },
+    PhoneKeyValidated(Result<String, String>),
+    DeepMemoryProgress { progress: f32, stage: String },
+    DeepMemoryDone(Result<(), String>),
     HotkeyDictationSet(bool),
     HotkeyDictationToggle,
     HotkeyDictationCancel,
@@ -268,6 +291,7 @@ pub struct AppState {
     pub memory_tab: usize,
     pub memory_query: String,
     pub memory_deep_enabled: bool,
+    pub deep_memory_install: DeepMemoryInstallState,
 
     pub activities: Vec<ActivityEntry>,
     pub activity_filter: String,
@@ -277,11 +301,21 @@ pub struct AppState {
     pub workspace_files: Vec<String>,
     pub computer_selected_file: Option<(String, String)>,
 
+    pub ssh_aliases: Vec<String>,
+    pub remote_credentials_script: String,
+    pub phone_from_input: String,
+    pub phone_key_input: Zeroizing<String>,
+    pub phone_test_status: Option<String>,
+    pub phone_testing: bool,
+    pub phone_ledger: PhoneCallsLedger,
+    pub update_window: UpdateNetworkWindow,
+
     pub chat_messages: Vec<ChatMessage>,
     pub chat_input: String,
     pub chat_busy: bool,
     pub chat_error: Option<String>,
-    pub chat_pending: Option<(String, crate::agent::PausedAgentTurn)>,
+    pub chat_confirm_seq: u64,
+    pub chat_pending_queue: VecDeque<PendingChatConfirm>,
 }
 
 impl AppState {
@@ -292,7 +326,9 @@ impl AppState {
 
     pub fn bootstrap_with(paths: AppPaths, start_services: bool) -> Self {
         let _ = paths.ensure_dirs();
-        let config = HarnessConfig::load(&paths.config_file()).unwrap_or_default();
+        let mut config = HarnessConfig::load(&paths.config_file()).unwrap_or_default();
+        let mut telegram: TelegramState = load_json(&paths.data_dir.join("telegram.json"));
+        migrate_never_to_tool_rules(&mut telegram.remembered, &mut config.tool_rules);
         let saved_config = config.clone();
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -322,7 +358,6 @@ impl AppState {
         let journal = Arc::new(Journal::new(Some(paths.journal_file())));
         let usage = Arc::new(UsageCounter::new());
         let memory_store = MemoryStore::open(&paths.db_file()).ok();
-        let mut telegram: TelegramState = load_json(&paths.data_dir.join("telegram.json"));
         let seal_path = paths.data_dir.join("telegram.seal");
         let backup_path = paths.data_dir.join("telegram.backup.json");
         let mut telegram_reset_diffs = Vec::new();
@@ -370,6 +405,23 @@ impl AppState {
             .map(|n| n.to_string())
             .unwrap_or_default();
         let custom_context_manual = config.custom_context_window.is_some();
+        let home_dir = default_home_dir();
+        let ssh_cfg_opt = (!config.ssh_config_file.trim().is_empty())
+            .then(|| std::path::PathBuf::from(config.ssh_config_file.trim()));
+        let ssh_aliases = parse_ssh_config_aliases(ssh_cfg_opt.as_deref(), &home_dir);
+        let phone_from_input = config
+            .phone_from_by_provider
+            .get(config.phone_provider.as_str())
+            .cloned()
+            .unwrap_or_default();
+        let deep_memory_install = if memory_store.is_some() {
+            DeepMemoryInstallState::Installed
+        } else {
+            DeepMemoryInstallState::NotInstalled
+        };
+        if !config.is_remote_backend() {
+            let _ = ensure_workspace_opencode_config(&paths.data_dir);
+        }
         let mut state = Self {
             section: Section::Home,
             search_query: String::new(),
@@ -486,17 +538,27 @@ impl AppState {
             memory_tab: 0,
             memory_query: String::new(),
             memory_deep_enabled: true,
+            deep_memory_install,
             activities,
             activity_filter: String::new(),
             activity_tab: 0,
             system_url_input: "https://github.com/Arean-Max".into(),
             workspace_files: Vec::new(),
             computer_selected_file: None,
+            ssh_aliases,
+            remote_credentials_script: String::new(),
+            phone_from_input,
+            phone_key_input: Zeroizing::new(String::new()),
+            phone_test_status: None,
+            phone_testing: false,
+            phone_ledger: PhoneCallsLedger::default(),
+            update_window: UpdateNetworkWindow::default(),
             chat_messages: Vec::new(),
             chat_input: String::new(),
             chat_busy: false,
             chat_error: None,
-            chat_pending: None,
+            chat_confirm_seq: 0,
+            chat_pending_queue: VecDeque::new(),
         };
         state.refresh_workspace_files();
         if start_services {
@@ -518,8 +580,30 @@ impl AppState {
 
     pub fn save_telegram_state(&self) {
         save_json(&self.paths.data_dir.join("telegram.json"), &self.telegram);
-        save_json(&self.paths.data_dir.join("telegram.backup.json"), &self.telegram);
+        if let Ok(bytes) = serde_json::to_vec_pretty(&self.telegram) {
+            let _ = rotate_backup_file(&self.paths.data_dir.join("telegram.backup.json"), &bytes);
+        }
         save_text_secret(&self.paths.data_dir.join("telegram.seal"), &self.telegram.policy.seal_digest());
+    }
+
+    pub fn refresh_ssh_aliases(&mut self) {
+        let home = default_home_dir();
+        let cfg = (!self.config.ssh_config_file.trim().is_empty())
+            .then(|| std::path::PathBuf::from(self.config.ssh_config_file.trim()));
+        self.ssh_aliases = parse_ssh_config_aliases(cfg.as_deref(), &home);
+    }
+
+    pub fn remote_proxy_bearer_token(&self) -> String {
+        if let Some(v) = self.read_vault_secret("REMOTE_PROXY_TOKEN")
+            && dictator_sandbox::is_hex_secret_64(&v)
+        {
+            return v;
+        }
+        self.proxy_token.to_string()
+    }
+
+    pub fn new_remote_pair_secrets(&self) -> (String, String) {
+        (generate_hex_secret_64(), generate_hex_secret_64())
     }
 
     pub fn save_mcp_servers(&self) {
@@ -632,6 +716,7 @@ fn default_plugins() -> Vec<PluginEntry> {
         PluginEntry { id: "whisper-local", title: "Local Whisper", kind: "Add-on", summary: "Offline speech recognition without cloud upload", enabled: true },
         PluginEntry { id: "telegram-bot", title: "Telegram Bot API", kind: "App", summary: "Safe owner-paired remote control via @BotFather", enabled: true },
         PluginEntry { id: "sqlite-memory", title: "Encrypted Memory DB", kind: "Service", summary: "Embedded SQLite memory with zero JVM/Python overhead", enabled: true },
+        PluginEntry { id: "phone-calls", title: "Phone Calls", kind: "Service", summary: "Place outgoing voice calls via Bland AI or Speko", enabled: true },
         PluginEntry { id: "mcp-bridge", title: "Local MCP Socket", kind: "Add-on", summary: "Connect external tools via local UNIX/pipe JSON-RPC", enabled: false },
     ]
 }

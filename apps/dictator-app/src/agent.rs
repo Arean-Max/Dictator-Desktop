@@ -1,11 +1,14 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command as StdCommand;
 use std::time::Duration;
 
-use dictator_core::gregorian_date;
+use dictator_core::{gregorian_date, AgentBackend, PhoneCallProviderId, UiLanguage};
 use dictator_dictation::transcribe_local_whisper_with_bin;
 use dictator_guard::sanitize::{resolve_under, strip_history_markers};
 use dictator_guard::ssrf::validate_public_url;
+use dictator_guard::{evaluate_tool_rule, explain_tool_never_refusal, ActionRule, UpdateNetworkWindow};
+use dictator_models::{start_phone_call_with_base, BlandProvider, PhoneCallRequest, SpekoProvider};
 use dictator_proxy::{compaction_trigger_tokens, DEFAULT_UNKNOWN_CONTEXT_TOKENS};
 use dictator_sandbox::{
     host_system_metrics, is_transient_outage_note, list_workspace_dir, run_sandboxed, MemoryKind,
@@ -20,11 +23,12 @@ const MAX_READ_BYTES: usize = 32 * 1024;
 const MAX_SEND_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TOOL_ROUNDS: usize = 6;
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct AgentEnv {
     pub workspace: PathBuf,
     pub db_path: PathBuf,
     pub backend: SandboxBackend,
+    pub execution_backend: AgentBackend,
     pub internet_access: bool,
     pub sandbox_memory_mb: u32,
     pub auto_approve: bool,
@@ -39,6 +43,12 @@ pub struct AgentEnv {
     pub is_tainted_session: bool,
     pub enabled_plugins_summary: Vec<(String, String)>,
     pub custom_instructions: String,
+    pub tool_rules: BTreeMap<String, String>,
+    pub phone_provider: PhoneCallProviderId,
+    pub phone_api_key: Option<String>,
+    pub phone_from: Option<String>,
+    pub language: UiLanguage,
+    pub update_window_open: bool,
 }
 
 impl Default for AgentEnv {
@@ -47,6 +57,7 @@ impl Default for AgentEnv {
             workspace: PathBuf::from("."),
             db_path: PathBuf::from("state.db"),
             backend: SandboxBackend::Process,
+            execution_backend: AgentBackend::Local,
             internet_access: false,
             sandbox_memory_mb: 512,
             auto_approve: false,
@@ -61,11 +72,17 @@ impl Default for AgentEnv {
             is_tainted_session: false,
             enabled_plugins_summary: Vec::new(),
             custom_instructions: String::new(),
+            tool_rules: BTreeMap::new(),
+            phone_provider: PhoneCallProviderId::Bland,
+            phone_api_key: None,
+            phone_from: None,
+            language: UiLanguage::Ru,
+            update_window_open: false,
         }
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct PausedAgentTurn {
     pub env: AgentEnv,
     pub messages: Vec<serde_json::Value>,
@@ -75,7 +92,64 @@ pub struct PausedAgentTurn {
     pub round: usize,
 }
 
-#[derive(Clone)]
+impl PausedAgentTurn {
+    pub fn confirm_tool_name(&self) -> String {
+        self.pending_calls
+            .first()
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "tool".into())
+    }
+
+    pub fn update_host_warning(&self) -> Option<String> {
+        if !self.env.update_window_open {
+            return None;
+        }
+        let call = self.pending_calls.first()?;
+        let candidate = match call.name.as_str() {
+            "fetch_url" => call.args["url"].as_str().unwrap_or(""),
+            "run_command" => call.args["command"].as_str().unwrap_or(""),
+            _ => "",
+        };
+        let host = extract_host_candidate(candidate)?;
+        let ru = self.env.language == UiLanguage::Ru;
+        if UpdateNetworkWindow::is_update_host(&host) {
+            Some(if ru {
+                format!("Сейчас Dictator обновляет компоненты, и {host} относится к хостам обновления. Запрос пришёл от агента вне процесса обновления, поэтому требуется разрешение.")
+            } else {
+                format!("Dictator is running an update right now, and {host} is one of its package hosts. This request came from outside the update task itself, so confirmation is needed.")
+            })
+        } else {
+            None
+        }
+    }
+}
+
+fn extract_host_candidate(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    for host in dictator_guard::UPDATE_HOSTS {
+        if lower.contains(host) {
+            return Some((*host).to_string());
+        }
+    }
+    None
+}
+
+pub fn format_attachment_failure(
+    name: Option<&str>,
+    reason: &str,
+    retry_inline: bool,
+    ru: bool,
+) -> (String, bool) {
+    let label = name.filter(|s| !s.trim().is_empty()).unwrap_or("#1");
+    let msg = if ru {
+        format!("«{label}» - {reason}")
+    } else {
+        format!("\"{label}\" - {reason}")
+    };
+    (msg, retry_inline)
+}
+
+#[derive(Debug, Clone)]
 pub struct PendingToolCall {
     pub id: String,
     pub name: String,
@@ -296,6 +370,20 @@ pub fn agent_tool_definitions() -> Vec<serde_json::Value> {
                 "required": ["id"]
             }),
         ),
+        tool_def(
+            "phone_call",
+            "Place an AI phone call through the configured Phone Calls provider (Bland AI or Speko).",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "to": { "type": "string" },
+                    "task": { "type": "string" },
+                    "first_sentence": { "type": "string" },
+                    "max_minutes": { "type": "integer" }
+                },
+                "required": ["to", "task", "first_sentence"]
+            }),
+        ),
     ]
 }
 
@@ -344,8 +432,17 @@ pub async fn run_agent_turn(
 }
 
 pub async fn resume_agent_turn(
+    paused: PausedAgentTurn,
+    approved: bool,
+    allow_mutating_without_confirm: bool,
+) -> Result<AgentTurnOutcome, String> {
+    resume_agent_turn_with_reason(paused, approved, false, allow_mutating_without_confirm).await
+}
+
+pub async fn resume_agent_turn_with_reason(
     mut paused: PausedAgentTurn,
     approved: bool,
+    remembered_never: bool,
     allow_mutating_without_confirm: bool,
 ) -> Result<AgentTurnOutcome, String> {
     if !paused.pending_calls.is_empty() {
@@ -353,8 +450,12 @@ pub async fn resume_agent_turn(
         if matches!(first.name.as_str(), "web_search" | "fetch_url") {
             paused.tainted = true;
         }
+        let ru = paused.env.language == UiLanguage::Ru;
         let output = if approved {
             execute_single_tool(&paused.env, &first, &mut paused.attachments).await
+        } else if remembered_never {
+            paused.env.tool_rules.insert(first.name.clone(), "never".into());
+            explain_tool_never_refusal(&first.name, ru)
         } else {
             "declined by user".to_string()
         };
@@ -364,24 +465,36 @@ pub async fn resume_agent_turn(
             "content": output,
         }));
     }
+    let ru = paused.env.language == UiLanguage::Ru;
     while !paused.pending_calls.is_empty() {
         let next = &paused.pending_calls[0];
-        let needs = (!allow_mutating_without_confirm || paused.tainted)
-            && requires_confirmation(&paused.env, &next.name);
-        if needs {
-            let summary = summarize_call(next);
-            return Ok(AgentTurnOutcome::NeedsConfirmation { summary, paused });
+        let eval = tool_decision(&paused.env, &next.name, paused.tainted, allow_mutating_without_confirm);
+        match eval {
+            ActionRule::Never => {
+                let call = paused.pending_calls.remove(0);
+                paused.messages.push(serde_json::json!({
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": explain_tool_never_refusal(&call.name, ru),
+                }));
+            }
+            ActionRule::Ask => {
+                let summary = summarize_call(next);
+                return Ok(AgentTurnOutcome::NeedsConfirmation { summary, paused });
+            }
+            ActionRule::Allow => {
+                let call = paused.pending_calls.remove(0);
+                if matches!(call.name.as_str(), "web_search" | "fetch_url") {
+                    paused.tainted = true;
+                }
+                let output = execute_single_tool(&paused.env, &call, &mut paused.attachments).await;
+                paused.messages.push(serde_json::json!({
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": output,
+                }));
+            }
         }
-        let call = paused.pending_calls.remove(0);
-        if matches!(call.name.as_str(), "web_search" | "fetch_url") {
-            paused.tainted = true;
-        }
-        let output = execute_single_tool(&paused.env, &call, &mut paused.attachments).await;
-        paused.messages.push(serde_json::json!({
-            "role": "tool",
-            "tool_call_id": call.id,
-            "content": output,
-        }));
     }
     step_agent_loop(paused, allow_mutating_without_confirm).await
 }
@@ -426,24 +539,35 @@ async fn step_agent_loop(
         }
         state.pending_calls = parsed_calls;
 
+        let ru = state.env.language == UiLanguage::Ru;
         while !state.pending_calls.is_empty() {
             let next = &state.pending_calls[0];
-            let needs = (!allow_mutating_without_confirm || state.tainted)
-                && requires_confirmation(&state.env, &next.name);
-            if needs {
-                let summary = summarize_call(next);
-                return Ok(AgentTurnOutcome::NeedsConfirmation { summary, paused: state });
+            match tool_decision(&state.env, &next.name, state.tainted, allow_mutating_without_confirm) {
+                ActionRule::Never => {
+                    let call = state.pending_calls.remove(0);
+                    state.messages.push(serde_json::json!({
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": explain_tool_never_refusal(&call.name, ru),
+                    }));
+                }
+                ActionRule::Ask => {
+                    let summary = summarize_call(next);
+                    return Ok(AgentTurnOutcome::NeedsConfirmation { summary, paused: state });
+                }
+                ActionRule::Allow => {
+                    let call = state.pending_calls.remove(0);
+                    if matches!(call.name.as_str(), "web_search" | "fetch_url") {
+                        state.tainted = true;
+                    }
+                    let output = execute_single_tool(&state.env, &call, &mut state.attachments).await;
+                    state.messages.push(serde_json::json!({
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": output,
+                    }));
+                }
             }
-            let call = state.pending_calls.remove(0);
-            if matches!(call.name.as_str(), "web_search" | "fetch_url") {
-                state.tainted = true;
-            }
-            let output = execute_single_tool(&state.env, &call, &mut state.attachments).await;
-            state.messages.push(serde_json::json!({
-                "role": "tool",
-                "tool_call_id": call.id,
-                "content": output,
-            }));
         }
     }
     Ok(AgentTurnOutcome::Completed {
@@ -464,15 +588,37 @@ fn compact_messages_if_needed(messages: &mut Vec<serde_json::Value>, context_win
     }
 }
 
-fn requires_confirmation(env: &AgentEnv, tool_name: &str) -> bool {
+fn tool_decision(
+    env: &AgentEnv,
+    tool_name: &str,
+    tainted: bool,
+    allow_mutating_without_confirm: bool,
+) -> ActionRule {
+    let explicit = evaluate_tool_rule(
+        &env.tool_rules,
+        tool_name,
+        allow_mutating_without_confirm || env.auto_approve,
+        env.lockdown,
+        tainted,
+    );
+    if explicit == ActionRule::Never {
+        return ActionRule::Never;
+    }
     let mutating = matches!(
         tool_name,
-        "run_command" | "write_file" | "edit_file" | "call_mcp_tool" | "send_file"
+        "run_command" | "write_file" | "edit_file" | "call_mcp_tool" | "send_file" | "phone_call"
     );
     if !mutating {
-        return false;
+        return ActionRule::Allow;
     }
-    env.lockdown || !env.auto_approve
+    if env.tool_rules.contains_key(tool_name) {
+        return explicit;
+    }
+    if env.lockdown || tainted || (!env.auto_approve && !allow_mutating_without_confirm) {
+        ActionRule::Ask
+    } else {
+        ActionRule::Allow
+    }
 }
 
 fn summarize_call(call: &PendingToolCall) -> String {
@@ -497,6 +643,11 @@ fn summarize_call(call: &PendingToolCall) -> String {
         "send_file" => format!(
             "Send workspace file {}?",
             call.args["relative"].as_str().unwrap_or("")
+        ),
+        "phone_call" => format!(
+            "Place phone call to {}?\n{}",
+            call.args["to"].as_str().unwrap_or(""),
+            call.args["task"].as_str().unwrap_or("")
         ),
         _ => format!("Allow tool {}?", call.name),
     }
@@ -715,6 +866,44 @@ async fn execute_single_tool(
                 match MemoryStore::open(&env.db_path).and_then(|s| s.complete_task(id)) {
                     Ok(()) => format!("completed task #{id}"),
                     Err(err) => format!("complete task error: {err}"),
+                }
+            }
+        }
+        "phone_call" => {
+            let Some(key) = env.phone_api_key.as_deref().filter(|s| !s.is_empty()) else {
+                return format!("Phone Calls API key ({}) is not set in SecretVault.", env.phone_provider.secret_name());
+            };
+            let to = call.args["to"].as_str().unwrap_or("").trim().to_string();
+            let task = call.args["task"].as_str().unwrap_or("").trim().to_string();
+            let first_sentence = call.args["first_sentence"].as_str().unwrap_or("").trim().to_string();
+            let max_minutes = call.args["max_minutes"].as_u64().unwrap_or(5).clamp(1, 30) as u32;
+            if to.is_empty() || task.is_empty() {
+                "phone_call requires 'to' and 'task'".into()
+            } else {
+                let req = PhoneCallRequest {
+                    to,
+                    task,
+                    first_sentence: if first_sentence.is_empty() {
+                        "Hello, this is an automated assistant calling on behalf of the user.".into()
+                    } else {
+                        first_sentence
+                    },
+                    language: Some(match env.language {
+                        UiLanguage::Ru => "ru".into(),
+                        UiLanguage::En => "en".into(),
+                    }),
+                    voice: None,
+                    max_minutes,
+                    from: env.phone_from.clone().filter(|s| !s.is_empty()),
+                };
+                let base = match env.phone_provider {
+                    PhoneCallProviderId::Bland => BlandProvider::DEFAULT_BASE,
+                    PhoneCallProviderId::Speko => SpekoProvider::DEFAULT_BASE,
+                };
+                let idemp = format!("dictator-{:032x}", rand::random::<u128>());
+                match start_phone_call_with_base(env.phone_provider, base, key, &req, &idemp).await {
+                    Ok(call_id) => format!("Started {} call #{call_id}", env.phone_provider.title()),
+                    Err(err) => format!("phone error: {err}"),
                 }
             }
         }

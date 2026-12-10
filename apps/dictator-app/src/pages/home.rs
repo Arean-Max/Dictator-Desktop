@@ -57,16 +57,32 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     } else {
         tr(lang, "без доступа в сеть", "without internet")
     };
+    let runtime_desc = if state.config.is_remote_backend() {
+        format!(
+            "{} SSH:{} ({})",
+            tr(lang, "Удалённый агент работает через", "Agent runs over Remote"),
+            state.config.remote_agent_port,
+            tr(lang, "ключ модели и политика остаются на этом ПК", "model keys and policy stay local")
+        )
+    } else {
+        format!(
+            "{} {:?} ({net}).",
+            tr(lang, "Агент работает в изолированной песочнице", "The agent runs in its own sandbox:"),
+            state.backend
+        )
+    };
     note(
         ui,
         theme,
         &format!(
-            "{} {:?} ({net}). {}",
-            tr(lang, "Агент работает в изолированной песочнице", "The agent runs in its own sandbox:"),
-            state.backend,
+            "{runtime_desc} {}",
             tr(lang, "Ключи шифруются локально в SecretVault.", "Secrets stay encrypted locally.")
         ),
     );
+    if state.config.lockdown {
+        let lines = dictator_core::lockdown_disabled_summary(state.config.is_remote_backend(), lang);
+        note(ui, theme, &format!("Lockdown: {}", lines.join("; ")));
+    }
 
     caption(ui, theme, tr(lang, "Статус", "Status"));
     card(ui, theme, |ui| {

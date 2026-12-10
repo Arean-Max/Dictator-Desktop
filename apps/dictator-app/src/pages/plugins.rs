@@ -1,17 +1,24 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use dictator_guard::ssrf::is_local_ai_endpoint;
-use dictator_guard::{format_command_line, parse_quoted_command_line, validate_mcp_env};
-use eframe::egui::{self, CornerRadius, Frame, Margin, Sense, Stroke, Ui, Vec2};
+use dictator_core::PhoneCallProviderId;
+use dictator_guard::ssrf::{is_local_ai_endpoint, validate_public_url};
+use dictator_guard::{
+    format_action_rule, format_command_line, parse_action_rule, parse_quoted_command_line,
+    validate_mcp_env, ActionRule,
+};
+use dictator_models::online_mcp_apps;
+use eframe::egui::{self, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use zeroize::Zeroizing;
 
 use crate::icons::{draw_icon, IconKind};
 use crate::l10n::tr;
+use crate::pages::vault_unlock_card;
 use crate::section::Section;
 use crate::state::{AppState, CustomMcpServer};
 use crate::theme::MonoTheme;
 use crate::widgets::{
-    bold_text, caption, card, inset_divider, mono_switch, note, page_header, pill_button,
-    primary_pill_button, reg_text, segmented_tabs, setting_row,
+    bold_text, caption, card, choice_tabs, inset_divider, mono_switch, note, page_header,
+    pill_button, primary_pill_button, reg_text, segmented_tabs, setting_row,
 };
 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
@@ -101,6 +108,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 "whisper-local" => IconKind::Dictation,
                 "telegram-bot" => IconKind::Telegram,
                 "sqlite-memory" => IconKind::Memory,
+                "phone-calls" => IconKind::Phone,
                 _ => IconKind::Plugins,
             };
             setting_row(ui, theme, Some(icon), title, Some(summary), |ui| {
@@ -118,7 +126,13 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     });
 
     let show_apps = matches!(state.plugins_tab, 0 | 1);
+    let show_services = matches!(state.plugins_tab, 0 | 2);
     let show_mcp = matches!(state.plugins_tab, 0 | 3);
+
+    if show_services {
+        draw_phone_calls_card(ui, theme, state, &q);
+        draw_tool_rules_card(ui, theme, state, &q);
+    }
 
     if show_apps {
         caption(ui, theme, tr(lang, "Онлайн-приложения", "Connected Apps"));
@@ -161,38 +175,45 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             },
         );
 
-        for (slug, title, sub, icon, cmd_hint) in [
-            ("notion", "Notion", tr(lang, "Страницы и базы данных (MCP)", "Pages and databases via MCP"), IconKind::Notion, "npx -y @notionhq/notion-mcp-server"),
-            ("linear", "Linear", tr(lang, "Задачи, проекты и циклы (MCP)", "Issues, projects, and cycles via MCP"), IconKind::Linear, "npx -y @linear/mcp-server"),
-            ("github", "GitHub", tr(lang, "Репозитории, PR и issues (MCP)", "Repositories, PRs, and issues via MCP"), IconKind::GitHub, "npx -y @modelcontextprotocol/server-github"),
-            ("figma", "Figma", tr(lang, "Макеты и компоненты Figma (MCP)", "Figma design frames and components via MCP"), IconKind::Figma, "http://127.0.0.1:3845/mcp"),
-            ("discord", "Discord", tr(lang, "Каналы и сообщения сервера", "Channels and server messages"), IconKind::Discord, "npx -y mcp-discord"),
-            ("vercel", "Vercel", tr(lang, "Деплои и проекты хостинга", "Deployments and hosting logs"), IconKind::Vercel, "npx -y @vercel/mcp"),
-            ("supabase", "Supabase", tr(lang, "База данных, SQL и миграции", "Postgres, SQL, and migrations"), IconKind::Supabase, "npx -y @supabase/mcp-server-supabase"),
-            ("gmail", "Gmail", tr(lang, "Почта и черновики писем", "Inbox search and email drafts"), IconKind::Gmail, "npx -y @gongrzhe/server-gmail-autoauth-mcp"),
-            ("cloudflare", "Cloudflare", tr(lang, "Workers, DNS и KV", "Workers, DNS, and KV storage"), IconKind::Cloudflare, "npx -y @cloudflare/mcp-server-cloudflare"),
-            ("todoist", "Todoist", tr(lang, "Списки задач и напоминания", "Tasks, projects, and reminders"), IconKind::Todoist, "npx -y @abhiz123/todoist-mcp-server"),
-        ] {
-            if !q.is_empty() && !title.to_lowercase().contains(&q) && !sub.to_lowercase().contains(&q) {
+        for app in online_mcp_apps() {
+            let sub = match lang {
+                dictator_core::UiLanguage::Ru => app.summary_ru,
+                dictator_core::UiLanguage::En => app.summary_en,
+            };
+            if !q.is_empty() && !app.name.to_lowercase().contains(&q) && !sub.to_lowercase().contains(&q) {
                 continue;
             }
             inset_divider(ui, theme, 36.0);
-            let linked = state.mcp_servers.iter().any(|m| m.name.eq_ignore_ascii_case(slug) && m.enabled);
-            setting_row(ui, theme, Some(icon), title, Some(sub), |ui| {
+            let icon = match app.id {
+                "speko" => IconKind::Speko,
+                "notion" => IconKind::Notion,
+                "linear" => IconKind::Linear,
+                "github" => IconKind::GitHub,
+                "figma" => IconKind::Figma,
+                "discord" => IconKind::Discord,
+                "vercel" => IconKind::Vercel,
+                "supabase" => IconKind::Supabase,
+                "gmail" => IconKind::Gmail,
+                "cloudflare" => IconKind::Cloudflare,
+                "todoist" => IconKind::Todoist,
+                _ => IconKind::Plugins,
+            };
+            let linked = state.mcp_servers.iter().any(|m| m.name.eq_ignore_ascii_case(app.id) && m.enabled);
+            setting_row(ui, theme, Some(icon), app.name, Some(sub), |ui| {
                 if linked {
                     if pill_button(ui, theme, tr(lang, "✓ Подключено", "✓ Connected"), false, true).clicked() {
                         state.plugins_connect_id = None;
                     }
                 } else if primary_pill_button(ui, theme, tr(lang, "Подключить", "Connect"), true).clicked() {
-                    state.mcp_name_input = slug.to_string();
-                    if cmd_hint.starts_with("http") {
-                        state.mcp_url_input = cmd_hint.to_string();
+                    state.mcp_name_input = app.id.to_string();
+                    if app.command_hint.starts_with("http") {
+                        state.mcp_url_input = app.command_hint.to_string();
                         state.mcp_command_input.clear();
                     } else {
                         state.mcp_url_input.clear();
-                        state.mcp_command_input = cmd_hint.to_string();
+                        state.mcp_command_input = app.command_hint.to_string();
                     }
-                    state.plugins_connect_id = Some(slug.to_string());
+                    state.plugins_connect_id = Some(app.id.to_string());
                 }
             });
         }
@@ -200,7 +221,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     }
 
     if show_mcp {
-        caption(ui, theme, tr(lang, "MCP-серверы (stdio и локальный HTTP)", "MCP Servers (Stdio & Local HTTP)"));
+        caption(ui, theme, tr(lang, "MCP-серверы (stdio, локальный HTTP и HTTPS)", "MCP Servers (Stdio, Local HTTP, and HTTPS)"));
         card(ui, theme, |ui| {
         ui.horizontal(|ui| {
             ui.add(
@@ -210,7 +231,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             );
             ui.add(
                 egui::TextEdit::singleline(&mut state.mcp_url_input)
-                    .hint_text("http://127.0.0.1:9000/mcp")
+                    .hint_text("https://dictator.speko.ai/mcp or http://127.0.0.1:9000/mcp")
                     .desired_width(165.0),
             );
             ui.add(
@@ -223,8 +244,11 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             if primary_pill_button(ui, theme, tr(lang, "Добавить", "Add"), ready).clicked() {
                 let url = state.mcp_url_input.trim().to_string();
                 let cmd_raw = state.mcp_command_input.trim().to_string();
-                if !url.is_empty() && !is_local_ai_endpoint(&url) {
-                    state.error = Some(tr(lang, "HTTP MCP URL должен указывать на локальный хост", "HTTP MCP URL must point to a local host").into());
+                let url_valid = url.is_empty()
+                    || is_local_ai_endpoint(&url)
+                    || (url.starts_with("https://") && validate_public_url(&url).is_ok());
+                if !url_valid {
+                    state.error = Some(tr(lang, "MCP URL должен быть локальным http:// или публичным https://", "MCP URL must be a local http:// endpoint or valid https:// endpoint").into());
                 } else {
                     let parsed_cmd = if cmd_raw.is_empty() {
                         Ok((String::new(), Vec::new()))
@@ -370,7 +394,192 @@ fn plugin_l10n<'a>(
         "whisper-local" => ("Локальный Whisper", "Офлайн-распознавание речи без отправки в облако"),
         "telegram-bot" => ("Telegram Bot API", "Безопасный мост с привязкой владельца через @BotFather"),
         "sqlite-memory" => ("Встроенная память SQLite", "Мгновенная память без JVM и Python-демонов"),
+        "phone-calls" => ("Телефонные звонки", "Исходящие голосовые звонки через Bland AI или Speko"),
         "mcp-bridge" => ("Локальный MCP-сокет", "Подключение локальных инструментов по JSON-RPC"),
         _ => (en_title, en_sum),
     }
+}
+
+fn draw_phone_calls_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, q: &str) {
+    if !q.is_empty()
+        && !"phone calls bland speko звонки телефон".contains(q)
+    {
+        return;
+    }
+    let lang = state.config.language;
+    caption(ui, theme, tr(lang, "Телефонные звонки (Phone Calls)", "Phone Calls"));
+    card(ui, theme, |ui| {
+        let mut idx = match state.config.phone_provider {
+            PhoneCallProviderId::Bland => 0,
+            PhoneCallProviderId::Speko => 1,
+        };
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Phone),
+            tr(lang, "Провайдер звонков", "Provider"),
+            Some(state.config.phone_provider.key_page()),
+            |ui| {
+                if choice_tabs(ui, theme, &["Bland AI", "Speko"], &mut idx) {
+                    let next = if idx == 1 {
+                        PhoneCallProviderId::Speko
+                    } else {
+                        PhoneCallProviderId::Bland
+                    };
+                    state.switch_phone_provider(next);
+                }
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        setting_row(
+            ui,
+            theme,
+            None,
+            tr(lang, "Номер звонящего (необяз.)", "Caller Number (optional)"),
+            Some(state.config.phone_provider.numbers_page()),
+            |ui| {
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut state.phone_from_input)
+                            .hint_text("+15551234567")
+                            .desired_width(170.0),
+                    )
+                    .changed()
+                {
+                    let key = state.config.phone_provider.as_str().to_string();
+                    let val = state.phone_from_input.trim().to_string();
+                    if val.is_empty() {
+                        state.config.phone_from_by_provider.remove(&key);
+                    } else {
+                        state.config.phone_from_by_provider.insert(key, val);
+                    }
+                }
+            },
+        );
+        inset_divider(ui, theme, 36.0);
+
+        if vault_unlock_card(ui, theme, state) {
+            let key_name = state.config.phone_provider.secret_name();
+            let has_key = state.read_vault_secret(key_name).is_some();
+            let key_sub = state
+                .phone_test_status
+                .clone()
+                .unwrap_or_else(|| {
+                    if has_key {
+                        tr(lang, "Ключ сохранён в SecretVault", "Stored in SecretVault").to_string()
+                    } else {
+                        tr(lang, "Ключ ещё не задан", "Not set").to_string()
+                    }
+                });
+            setting_row(
+                ui,
+                theme,
+                None,
+                key_name,
+                Some(&key_sub),
+                |ui| {
+                    if pill_button(
+                        ui,
+                        theme,
+                        if state.phone_testing { "..." } else { tr(lang, "Проверить ключ", "Check Key") },
+                        false,
+                        has_key && !state.phone_testing,
+                    )
+                    .clicked()
+                    {
+                        state.validate_active_phone_key();
+                    }
+                },
+            );
+            ui.horizontal(|ui| {
+                ui.add_space(36.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut *state.phone_key_input)
+                        .password(true)
+                        .hint_text(tr(lang, "Вставьте API-ключ провайдера", "Paste provider API key"))
+                        .desired_width(220.0),
+                );
+                if primary_pill_button(
+                    ui,
+                    theme,
+                    tr(lang, "Сохранить", "Save"),
+                    !state.phone_key_input.trim().is_empty(),
+                )
+                .clicked()
+                {
+                    let res = {
+                        let guard = state.vault.read().unwrap_or_else(|e| e.into_inner());
+                        guard.as_ref().map(|v| v.set(key_name, state.phone_key_input.trim()))
+                    };
+                    if let Some(Ok(())) = res {
+                        state.phone_key_input = Zeroizing::new(String::new());
+                        state.notice = Some(format!("Saved {key_name}"));
+                    }
+                }
+            });
+        }
+    });
+}
+
+fn draw_tool_rules_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, q: &str) {
+    if !q.is_empty() && !"tools rules never allow ask инструменты права".contains(q) {
+        return;
+    }
+    let lang = state.config.language;
+    let mut keys: BTreeSet<String> = [
+        "run_command",
+        "write_file",
+        "edit_file",
+        "call_mcp_tool",
+        "send_file",
+        "phone_call",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    for k in state.config.tool_rules.keys() {
+        keys.insert(k.clone());
+    }
+    caption(ui, theme, tr(lang, "Права локальных инструментов", "Local Tool Permissions"));
+    card(ui, theme, |ui| {
+        let labels = match lang {
+            dictator_core::UiLanguage::Ru => ["Всегда", "Спросить", "Никогда"],
+            dictator_core::UiLanguage::En => ["Allow", "Ask", "Never"],
+        };
+        for (idx, tool) in keys.into_iter().enumerate() {
+            if idx > 0 {
+                inset_divider(ui, theme, 36.0);
+            }
+            let cur = state
+                .config
+                .tool_rules
+                .get(&tool)
+                .map(|s| parse_action_rule(s))
+                .unwrap_or(ActionRule::Ask);
+            let mut r_idx = match cur {
+                ActionRule::Allow => 0,
+                ActionRule::Ask => 1,
+                ActionRule::Never => 2,
+            };
+            setting_row(ui, theme, Some(IconKind::Privacy), &tool, None, |ui| {
+                if choice_tabs(ui, theme, &labels, &mut r_idx) {
+                    let chosen = match r_idx {
+                        0 => ActionRule::Allow,
+                        2 => ActionRule::Never,
+                        _ => ActionRule::Ask,
+                    };
+                    if chosen == ActionRule::Ask {
+                        state.config.tool_rules.remove(&tool);
+                    } else {
+                        state
+                            .config
+                            .tool_rules
+                            .insert(tool.clone(), format_action_rule(chosen).into());
+                    }
+                }
+            });
+        }
+        let _ = RichText::new("");
+    });
 }
