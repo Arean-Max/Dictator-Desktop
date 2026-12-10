@@ -32,6 +32,8 @@ pub struct UpstreamTarget {
     pub custom_sends_effort: bool,
     pub reasoning_effort: ReasoningEffort,
     pub prompt_cache_key: Option<String>,
+    pub remote_mode: bool,
+    pub remote_token: Zeroizing<String>,
 }
 
 impl Default for UpstreamTarget {
@@ -47,6 +49,8 @@ impl Default for UpstreamTarget {
             custom_sends_effort: true,
             reasoning_effort: ReasoningEffort::Auto,
             prompt_cache_key: None,
+            remote_mode: false,
+            remote_token: Zeroizing::new(String::new()),
         }
     }
 }
@@ -119,9 +123,51 @@ fn error_response(status: u16, msg: &str) -> Response<Full<Bytes>> {
         .unwrap()
 }
 
+fn error_policy_response(status: u16, msg: &str) -> Response<Full<Bytes>> {
+    let body = serde_json::json!({ "error": { "message": msg, "type": "harness_policy" } }).to_string();
+    Response::builder()
+        .status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(body)))
+        .unwrap()
+}
+
+pub fn is_remote_route_allowed(method: &Method, path: &str, query: Option<&str>) -> bool {
+    if query.is_some() {
+        return false;
+    }
+    matches!(
+        (method, path),
+        (&Method::POST, "/llm/v1/chat/completions" | "/v1/chat/completions")
+            | (&Method::GET, "/llm/v1/models" | "/v1/models")
+    )
+}
+
 async fn handle_request(state: Arc<ProxyState>, req: Request<hyper::body::Incoming>) -> Response<Full<Bytes>> {
     let target = state.target.read().unwrap_or_else(|e| e.into_inner()).clone();
-    if !verify_bearer(&req, &target.placeholder_token) {
+    if target.remote_mode {
+        if target.remote_token.is_empty() || !verify_bearer(&req, &target.remote_token) {
+            state.journal.log(
+                "proxy",
+                &format!("refused {} {} from remote agent: missing or invalid proxy token", req.method(), req.uri().path()),
+            );
+            return error_policy_response(401, "unauthorized");
+        }
+        let method = req.method();
+        let path = req.uri().path();
+        let query = req.uri().query();
+        if !is_remote_route_allowed(method, path, query) {
+            state.journal.log(
+                "proxy",
+                &format!("blocked {} {} from remote agent: remote mode serves chat/completions and models only", method, path),
+            );
+            return Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(r#"{"error":"unknown route"}"#)))
+                .unwrap();
+        }
+    } else if !verify_bearer(&req, &target.placeholder_token) {
         return error_response(401, "invalid proxy token");
     }
     if !state.usage.record_or_reject(target.daily_limit) {

@@ -1,6 +1,15 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dictator_models::{curated_presets, estimate_ram_mb, scan_local_models, validate_repo_id, ModelProvider};
+use dictator_core::PhoneCallProviderId;
+use dictator_models::{
+    curated_presets, estimate_ram_mb, get_phone_call_state_with_base, online_mcp_apps,
+    scan_local_models, start_phone_call_with_base, stop_phone_call_with_base,
+    validate_phone_key_with_base, validate_repo_id, BlandProvider, ModelProvider, PhoneCallRequest,
+    PhoneCallsLedger, SpekoProvider,
+};
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 #[test]
 fn providers_presets_and_scanner() {
@@ -24,4 +33,118 @@ fn providers_presets_and_scanner() {
     assert_eq!(found.len(), 2);
     assert!(found.iter().any(|m| m.is_speech));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn speko_and_bland_phone_providers_and_online_apps() {
+    let apps = online_mcp_apps();
+    assert!(apps.iter().any(|a| a.id == "speko" && a.url == "https://dictator.speko.ai/mcp"));
+
+    assert_eq!(SpekoProvider::normalize_language(Some("ru_ru")), "ru-RU");
+    assert_eq!(SpekoProvider::normalize_language(None), "en");
+
+    let req = PhoneCallRequest {
+        to: "+15551230000".into(),
+        task: "Confirm reservation for 19:00".into(),
+        first_sentence: "Hello, this is an automated assistant.".into(),
+        language: Some("en_us".into()),
+        voice: Some("natural".into()),
+        max_minutes: 3,
+        from: Some("+15559998888".into()),
+    };
+    let s_body = SpekoProvider::build_start_body(&req);
+    assert_eq!(s_body["maxDurationSeconds"], 240);
+    assert_eq!(s_body["intent"]["language"], "en-US");
+    assert_eq!(s_body["metadata"]["source"], "dictator");
+    let b_body = BlandProvider::build_start_body(&req);
+    assert_eq!(b_body["wait_for_greeting"], true);
+    assert_eq!(b_body["record"], false);
+
+    let pending_report = json!({
+        "id": "call-1",
+        "status": "ended",
+        "ended_at": "2026-12-10T10:00:00Z",
+        "duration_seconds": 90,
+        "transcript": { "entries": [{ "source": "agent", "text": "Hi" }, { "source": "user", "text": "Confirmed" }] }
+    });
+    let st_waiting = SpekoProvider::parse_state(&pending_report, "call-1", Some(10.0));
+    assert!(!st_waiting.completed);
+    assert_eq!(st_waiting.status, "in-progress");
+
+    let settled = json!({
+        "id": "call-1",
+        "status": "ended",
+        "ended_at": "2026-12-10T10:00:00Z",
+        "duration_seconds": 90,
+        "report": { "summary": "Booked", "cost_micro_usd": 250000, "voicemail": { "detected": true } }
+    });
+    let st_done = SpekoProvider::parse_state(&settled, "call-1", Some(5.0));
+    assert!(st_done.completed);
+    assert_eq!(st_done.status, "completed");
+    assert_eq!(st_done.answered_by.as_deref(), Some("voicemail"));
+    assert_eq!(st_done.price, Some(0.25));
+    assert_eq!(
+        SpekoProvider::parse_status("ended", Some("sip_busy"), Some(&json!({ "sip_code": 486 }))),
+        "busy"
+    );
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let first = raw.lines().next().unwrap_or("");
+                let (code, body) = if first.starts_with("GET /credits/balance") {
+                    if raw.to_ascii_lowercase().contains("authorization: bearer good-speko") {
+                        ("200 OK", r#"{"balanceUsd":12.5}"#)
+                    } else {
+                        ("401 Unauthorized", r#"{"error":"bad key"}"#)
+                    }
+                } else if first.starts_with("POST /sessions/phone") {
+                    ("200 OK", r#"{"sessionId":"sp-101"}"#)
+                } else if first.starts_with("GET /calls/sp-101") {
+                    ("200 OK", r#"{"id":"sp-101","status":"ended","report":{"summary":"Done","cost_micro_usd":100000}}"#)
+                } else if first.starts_with("POST /calls/sp-101/end") {
+                    ("200 OK", r#"{}"#)
+                } else if first.starts_with("POST /calls") {
+                    ("200 OK", r#"{"call_id":"bl-202"}"#)
+                } else if first.starts_with("POST /calls/bl-202/stop") {
+                    ("200 OK", r#"{}"#)
+                } else {
+                    ("404 Not Found", r#"{"error":"nope"}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    let base = format!("http://{addr}");
+
+    let bal = validate_phone_key_with_base(PhoneCallProviderId::Speko, &base, "good-speko").await.unwrap();
+    assert!(bal.contains("12.50"));
+    assert!(validate_phone_key_with_base(PhoneCallProviderId::Speko, &base, "bad-key").await.is_err());
+
+    let sp_id = start_phone_call_with_base(PhoneCallProviderId::Speko, &base, "good-speko", &req, "k1").await.unwrap();
+    assert_eq!(sp_id, "sp-101");
+    let bl_id = start_phone_call_with_base(PhoneCallProviderId::Bland, &base, "bland-key", &req, "k2").await.unwrap();
+    assert_eq!(bl_id, "bl-202");
+
+    let mut ledger = PhoneCallsLedger::default();
+    ledger.record_placed(&sp_id, PhoneCallProviderId::Speko);
+    ledger.record_placed(&bl_id, PhoneCallProviderId::Bland);
+    assert_eq!(ledger.placed_with(&sp_id, PhoneCallProviderId::Bland), PhoneCallProviderId::Speko);
+
+    let sp_state = get_phone_call_state_with_base(PhoneCallProviderId::Speko, &base, "good-speko", &sp_id).await.unwrap();
+    assert_eq!(sp_state.summary.as_deref(), Some("Done"));
+    stop_phone_call_with_base(PhoneCallProviderId::Speko, &base, "good-speko", &sp_id).await.unwrap();
+    stop_phone_call_with_base(PhoneCallProviderId::Bland, &base, "bland-key", &bl_id).await.unwrap();
 }
