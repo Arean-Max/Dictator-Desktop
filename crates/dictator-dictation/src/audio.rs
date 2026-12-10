@@ -1,7 +1,12 @@
 pub const SAMPLE_RATE: u32 = 16_000;
+pub const MAX_WHISPER_WAV_BYTES: usize = 24 * 1024 * 1024;
 const WINDOW_SAMPLES: usize = 480;
 const VOICED_ABOVE_FLOOR_DB: f32 = 8.0;
 const VOICED_MIN_DBFS: f32 = -60.0;
+
+pub fn wav_byte_count(samples: usize) -> usize {
+    44 + samples.saturating_mul(2)
+}
 
 pub fn window_rms_dbfs(samples: &[f32]) -> f32 {
     if samples.is_empty() {
