@@ -3,9 +3,7 @@ use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use dictator_core::{
-    AppPaths, HarnessConfig, Journal, UsageCounter,
-};
+use dictator_core::{AppPaths, HarnessConfig, Journal, UsageCounter};
 use dictator_dictation::{AudioCapture, DotScopeSimulation, DotScopeTuning};
 use dictator_guard::{RememberedAnswers, TelegramPolicy};
 use dictator_models::{
@@ -55,6 +53,8 @@ pub struct CustomMcpServer {
     pub url: String,
     pub command: String,
     pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub secrets: Vec<String>,
     pub enabled: bool,
 }
 
@@ -65,6 +65,8 @@ impl Default for CustomMcpServer {
             url: String::new(),
             command: String::new(),
             args: Vec::new(),
+            env: BTreeMap::new(),
+            secrets: Vec::new(),
             enabled: true,
         }
     }
@@ -113,12 +115,18 @@ pub enum BotEvent {
     Connected(String),
     Paired(BotOwner),
     MessageHandled { sender: String, summary: String },
+    AlwaysAllowed { action: String, chat_id: i64, title: Option<String> },
     Error(String),
     Stopped,
 }
 
 pub enum AppEvent {
-    ProviderProbed { provider_id: String, status: HealthStatus, models: Vec<String> },
+    ProviderProbed {
+        provider_id: String,
+        status: HealthStatus,
+        models: Vec<String>,
+        detected_context: Option<u32>,
+    },
     HfSearchDone(Result<Vec<HfRepoSummary>, String>),
     HfRepoFiles { repo_id: String, result: Result<Vec<HfModelFile>, String> },
     HfDownloadProgress(DownloadState),
@@ -193,6 +201,9 @@ pub struct AppState {
 
     pub providers: Vec<ModelProvider>,
     pub provider_probes: BTreeMap<String, (HealthStatus, Vec<String>)>,
+    pub provider_context_windows: BTreeMap<String, u32>,
+    pub custom_context_input: String,
+    pub custom_context_manual: bool,
     pub local_models: Vec<LocalModelFile>,
     pub model_show_add: bool,
     pub model_show_picker: bool,
@@ -227,6 +238,9 @@ pub struct AppState {
     pub terminal_log: Vec<String>,
 
     pub telegram: TelegramState,
+    pub telegram_reset_diffs: Vec<String>,
+    pub telegram_restorable: Option<TelegramPolicy>,
+    pub telegram_review_restore: bool,
     pub pairing: Arc<Mutex<BotPairing>>,
     pub bot_token_input: Zeroizing<String>,
     pub bot_running: bool,
@@ -244,6 +258,8 @@ pub struct AppState {
     pub mcp_servers: Vec<CustomMcpServer>,
     pub mcp_name_input: String,
     pub mcp_url_input: String,
+    pub mcp_env_input: String,
+    pub mcp_secrets_input: String,
 
     pub memories: Vec<MemoryRecord>,
     pub tasks: Vec<dictator_sandbox::TaskRecord>,
@@ -306,7 +322,28 @@ impl AppState {
         let journal = Arc::new(Journal::new(Some(paths.journal_file())));
         let usage = Arc::new(UsageCounter::new());
         let memory_store = MemoryStore::open(&paths.db_file()).ok();
-        let telegram: TelegramState = load_json(&paths.data_dir.join("telegram.json"));
+        let mut telegram: TelegramState = load_json(&paths.data_dir.join("telegram.json"));
+        let seal_path = paths.data_dir.join("telegram.seal");
+        let backup_path = paths.data_dir.join("telegram.backup.json");
+        let mut telegram_reset_diffs = Vec::new();
+        let mut telegram_restorable = None;
+        if let Ok(expected_digest) = std::fs::read_to_string(&seal_path) {
+            let expected = expected_digest.trim();
+            if !expected.is_empty() && telegram.policy.seal_digest() != expected {
+                let backup: TelegramState = load_json(&backup_path);
+                let trusted = if backup.policy.seal_digest() == expected {
+                    telegram_restorable = Some(backup.policy.clone());
+                    backup.policy
+                } else {
+                    TelegramPolicy::default()
+                };
+                let (sanitized, diffs) = TelegramPolicy::sanitize_external_tamper(&trusted, &telegram.policy);
+                if !diffs.is_empty() {
+                    telegram_reset_diffs = diffs;
+                    telegram.policy = sanitized;
+                }
+            }
+        }
         let mcp_servers: Vec<CustomMcpServer> = load_json(&paths.data_dir.join("mcp.json"));
         let plugin_flags: BTreeMap<String, bool> = load_json(&paths.data_dir.join("plugins.json"));
         let mut plugins = default_plugins();
@@ -328,6 +365,11 @@ impl AppState {
             model: config.model.clone(),
         }));
 
+        let custom_context_input = config
+            .custom_context_window
+            .map(|n| n.to_string())
+            .unwrap_or_default();
+        let custom_context_manual = config.custom_context_window.is_some();
         let mut state = Self {
             section: Section::Home,
             search_query: String::new(),
@@ -382,6 +424,9 @@ impl AppState {
             llama_server: Arc::new(Mutex::new(LocalLlamaServer::new())),
             providers: ModelProvider::builtin(),
             provider_probes: BTreeMap::new(),
+            provider_context_windows: BTreeMap::new(),
+            custom_context_input,
+            custom_context_manual,
             local_models,
             model_show_add: false,
             model_show_picker: false,
@@ -413,6 +458,9 @@ impl AppState {
             sandbox_output: None,
             terminal_log: vec!["~/work $ ls -la".into(), "total 0 · isolated workspace ready".into()],
             telegram,
+            telegram_reset_diffs,
+            telegram_restorable,
+            telegram_review_restore: false,
             pairing: Arc::new(Mutex::new(BotPairing::default())),
             bot_token_input: Zeroizing::new(String::new()),
             bot_running: false,
@@ -429,6 +477,8 @@ impl AppState {
             mcp_servers,
             mcp_name_input: String::new(),
             mcp_url_input: String::new(),
+            mcp_env_input: String::new(),
+            mcp_secrets_input: String::new(),
             memories,
             tasks,
             memory_kind: MemoryKind::Fact,
@@ -468,6 +518,8 @@ impl AppState {
 
     pub fn save_telegram_state(&self) {
         save_json(&self.paths.data_dir.join("telegram.json"), &self.telegram);
+        save_json(&self.paths.data_dir.join("telegram.backup.json"), &self.telegram);
+        save_text_secret(&self.paths.data_dir.join("telegram.seal"), &self.telegram.policy.seal_digest());
     }
 
     pub fn save_mcp_servers(&self) {
@@ -514,7 +566,17 @@ impl AppState {
     }
 
     pub fn current_provider(&self) -> ModelProvider {
-        ModelProvider::by_id(&self.config.provider).unwrap_or_else(|| self.providers[0].clone())
+        let mut prov = ModelProvider::by_id(&self.config.provider)
+            .unwrap_or_else(|| self.providers[0].clone());
+        if prov.id == "custom" {
+            if !self.config.custom_name.trim().is_empty() {
+                prov.title = self.config.custom_name.trim().to_string();
+            }
+            if !self.config.custom_base_url.trim().is_empty() {
+                prov.base_url = self.config.custom_base_url.trim().to_string();
+            }
+        }
+        prov
     }
 
     pub fn effective_base_url(&self) -> String {
@@ -579,6 +641,21 @@ fn load_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
+}
+
+fn save_text_secret(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("seal.tmp");
+    if std::fs::write(&tmp, content).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        let _ = std::fs::rename(&tmp, path);
+    }
 }
 
 fn save_json<T: serde::Serialize>(path: &Path, value: &T) {

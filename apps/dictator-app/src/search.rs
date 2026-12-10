@@ -1,4 +1,5 @@
-use dictator_core::{ThemeMode, UiLanguage};
+use dictator_core::{ReasoningEffort, ThemeMode, UiLanguage};
+use dictator_guard::ActionRule;
 use eframe::egui::Ui;
 
 use crate::icons::IconKind;
@@ -21,6 +22,9 @@ enum FeatureKind {
     ToggleAutoSpeed,
     ToggleInternet,
     ToggleAutoApprove,
+    ReasoningEffortSelector,
+    ToggleCustomSendsEffort,
+    SavedMessagesRuleSelector,
     ToggleDictationLive,
     ToggleDictateAnywhere,
     CycleHotkey,
@@ -143,6 +147,24 @@ const FEATURES: &[FeatureSpec] = &[
         kind: FeatureKind::ConnectProvider("xai"),
     },
     FeatureSpec {
+        icon: IconKind::KeyChip,
+        title_ru: "Подключить Custom OpenAI / Responses",
+        title_en: "Connect Custom OpenAI / Responses",
+        sub_ru: "Свой endpoint (vLLM, LiteLLM, DeepSeek), API-режим и окно контекста",
+        sub_en: "Custom OpenAI-compatible URL, Responses API mode, and context window",
+        keywords: "custom endpoint vllm litellm deepseek responses openai api url контекст",
+        kind: FeatureKind::ConnectProvider("custom"),
+    },
+    FeatureSpec {
+        icon: IconKind::Secrets,
+        title_ru: "API-ключ Custom Endpoint (CUSTOM_API_KEY)",
+        title_en: "Custom Endpoint Key (CUSTOM_API_KEY)",
+        sub_ru: "Перейти в Секреты для сохранения ключа своего сервера ИИ",
+        sub_en: "Open Secrets vault with CUSTOM_API_KEY prefilled",
+        keywords: "custom api key secret vault ключ секрет",
+        kind: FeatureKind::OpenSecret("CUSTOM_API_KEY"),
+    },
+    FeatureSpec {
         icon: IconKind::Sparkle,
         title_ru: "Выбрать модель ИИ",
         title_en: "Choose AI Model",
@@ -204,6 +226,33 @@ const FEATURES: &[FeatureSpec] = &[
         sub_en: "Auto-approve sandbox edits and shell actions",
         keywords: "auto approve terminal commands без подтверждения команды",
         kind: FeatureKind::ToggleAutoApprove,
+    },
+    FeatureSpec {
+        icon: IconKind::Sparkle,
+        title_ru: "Глубина размышлений модели",
+        title_en: "Model Reasoning Effort",
+        sub_ru: "Переключает reasoning_effort (Auto / Low / Medium / High)",
+        sub_en: "Controls reasoning_effort across OpenAI, xAI, OpenRouter, and custom APIs",
+        keywords: "reasoning effort thinking low medium high размышления глубина",
+        kind: FeatureKind::ReasoningEffortSelector,
+    },
+    FeatureSpec {
+        icon: IconKind::Bolt,
+        title_ru: "Передавать reasoning_effort на свой URL",
+        title_en: "Send Reasoning Effort to Custom URL",
+        sub_ru: "Отправлять параметр глубины размышлений на custom OpenAI-сервер",
+        sub_en: "Toggle forwarding reasoning_effort to your custom endpoint",
+        keywords: "custom effort reasoning endpoint передавать",
+        kind: FeatureKind::ToggleCustomSendsEffort,
+    },
+    FeatureSpec {
+        icon: IconKind::Telegram,
+        title_ru: "Доступ к Избранному (Saved Messages)",
+        title_en: "Saved Messages Read Rule",
+        sub_ru: "Разрешать, спрашивать или запрещать чтение Избранного в Telegram",
+        sub_en: "Configure Allow / Ask / Never for reading Saved Messages in Telegram",
+        keywords: "saved messages избранное telegram permission rule",
+        kind: FeatureKind::SavedMessagesRuleSelector,
     },
     FeatureSpec {
         icon: IconKind::Dictation,
@@ -553,7 +602,11 @@ fn draw_feature_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, spec: &
                 };
                 if primary_pill_button(ui, theme, lbl, !active).clicked() {
                     state.config.provider = pid.into();
-                    state.config.custom_base_url.clear();
+                    if pid == "custom" {
+                        state.model_show_add = true;
+                    } else {
+                        state.config.custom_base_url.clear();
+                    }
                     state.sync_ipc_snapshot();
                     state.probe_provider(pid);
                     state.notice = Some(format!(
@@ -607,6 +660,50 @@ fn draw_feature_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, spec: &
             }
             FeatureKind::ToggleAutoApprove => {
                 mono_switch(ui, theme, &mut state.config.auto_approve, true);
+            }
+            FeatureKind::ReasoningEffortSelector => {
+                let mut eff_idx = match state.config.reasoning_effort {
+                    ReasoningEffort::Auto => 0,
+                    ReasoningEffort::Low => 1,
+                    ReasoningEffort::Medium => 2,
+                    ReasoningEffort::High => 3,
+                };
+                let labels = [
+                    tr(lang, "Авто", "Auto"),
+                    tr(lang, "Низкая", "Low"),
+                    tr(lang, "Средняя", "Medium"),
+                    tr(lang, "Высокая", "High"),
+                ];
+                if choice_tabs(ui, theme, &labels, &mut eff_idx) {
+                    state.config.reasoning_effort = match eff_idx {
+                        1 => ReasoningEffort::Low,
+                        2 => ReasoningEffort::Medium,
+                        3 => ReasoningEffort::High,
+                        _ => ReasoningEffort::Auto,
+                    };
+                }
+            }
+            FeatureKind::ToggleCustomSendsEffort => {
+                mono_switch(ui, theme, &mut state.config.custom_sends_effort, true);
+            }
+            FeatureKind::SavedMessagesRuleSelector => {
+                let labels = match lang {
+                    UiLanguage::Ru => ["Всегда", "Спросить", "Никогда"],
+                    UiLanguage::En => ["Allow", "Ask", "Never"],
+                };
+                let mut idx = match state.telegram.policy.saved_messages {
+                    ActionRule::Allow => 0,
+                    ActionRule::Ask => 1,
+                    ActionRule::Never => 2,
+                };
+                if choice_tabs(ui, theme, &labels, &mut idx) {
+                    state.telegram.policy.saved_messages = match idx {
+                        0 => ActionRule::Allow,
+                        2 => ActionRule::Never,
+                        _ => ActionRule::Ask,
+                    };
+                    state.save_telegram_state();
+                }
             }
             FeatureKind::ToggleDictationLive => {
                 let rec = state.capture.is_some();

@@ -1,4 +1,6 @@
+use dictator_core::{CustomApiMode, ReasoningEffort};
 use dictator_models::{curated_presets, estimate_ram_mb, HealthStatus, ModelProvider};
+use dictator_proxy::DEFAULT_UNKNOWN_CONTEXT_TOKENS;
 use eframe::egui::{self, RichText, Ui};
 use zeroize::Zeroizing;
 
@@ -58,8 +60,8 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
         let add_sub = tr(
             lang,
-            "LM Studio, llama.cpp, Hugging Face Hub, OpenRouter, Grok...",
-            "LM Studio, llama.cpp, Hugging Face Hub, OpenRouter, Grok...",
+            "LM Studio, llama.cpp, Hugging Face Hub, OpenRouter, Custom API...",
+            "LM Studio, llama.cpp, Hugging Face Hub, OpenRouter, Custom API...",
         );
         if selectable_row(
             ui,
@@ -86,35 +88,140 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                     };
                     if clicked {
                         state.config.provider = p.id.clone();
-                        state.config.custom_base_url.clear();
+                        if !p.is_custom {
+                            state.config.custom_base_url.clear();
+                        }
                         state.probe_provider(&p.id);
                     }
                 }
             });
 
-            if state.current_provider().is_local {
-                let hint_url = state.current_provider().base_url;
+            let cur = state.current_provider();
+            if cur.is_local || cur.is_custom {
+                let hint_url = if cur.is_custom {
+                    "https://api.example.com/v1"
+                } else {
+                    cur.base_url.as_str()
+                };
                 let pid = state.config.provider.clone();
+                if cur.is_custom {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(36.0);
+                        ui.label(RichText::new(tr(lang, "Имя (необяз.):", "Name (optional):")).size(12.0).color(theme.muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.config.custom_name)
+                                .hint_text("vLLM / LiteLLM / DeepSeek")
+                                .desired_width(220.0),
+                        );
+                    });
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space(36.0);
-                    ui.label(RichText::new(tr(lang, "Локальный URL:", "Local URL:")).size(12.0).color(theme.muted));
+                    ui.label(
+                        RichText::new(if cur.is_custom {
+                            tr(lang, "Адрес API:", "API URL:")
+                        } else {
+                            tr(lang, "Локальный URL:", "Local URL:")
+                        })
+                        .size(12.0)
+                        .color(theme.muted),
+                    );
                     ui.add(
                         egui::TextEdit::singleline(&mut state.config.custom_base_url)
                             .hint_text(hint_url)
                             .desired_width(240.0),
                     );
-                    if pill_button(ui, theme, tr(lang, "Применить", "Apply"), false, true).clicked() {
-                        if state.config.custom_base_url.trim().is_empty() {
+                    if pill_button(
+                        ui,
+                        theme,
+                        tr(lang, "Проверить и подключить", "Check & Connect"),
+                        false,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        if state.config.custom_base_url.trim().is_empty() && !cur.is_custom {
                             state.probe_provider(&pid);
                         } else if let Some(clean) = ModelProvider::normalize_custom_url(&state.config.custom_base_url) {
                             state.config.custom_base_url = clean;
                             state.probe_provider(&pid);
                         } else {
-                            state.error = Some(tr(lang, "URL должен вести на локальный адрес", "Custom URL must point to a local host").into());
+                            state.error = Some(tr(lang, "Укажите корректный https:// или локальный http:// адрес", "Enter a valid https:// or local http:// endpoint URL").into());
                         }
                     }
                 });
+
+                if cur.is_custom {
+                    ui.add_space(6.0);
+                    let mut api_idx = match state.config.custom_api {
+                        CustomApiMode::Auto => 0,
+                        CustomApiMode::Chat => 1,
+                        CustomApiMode::Responses => 2,
+                    };
+                    let api_labels = [
+                        tr(lang, "Авто", "Auto"),
+                        "Chat Completions",
+                        "Responses",
+                    ];
+                    setting_row(ui, theme, None, tr(lang, "Протокол API", "API Protocol"), None, |ui| {
+                        if choice_tabs(ui, theme, &api_labels, &mut api_idx) {
+                            state.config.custom_api = match api_idx {
+                                1 => CustomApiMode::Chat,
+                                2 => CustomApiMode::Responses,
+                                _ => CustomApiMode::Auto,
+                            };
+                        }
+                    });
+                    setting_row(
+                        ui,
+                        theme,
+                        None,
+                        tr(lang, "Передавать глубину размышлений", "Send reasoning effort"),
+                        Some(tr(lang, "Передавать параметр reasoning_effort на этот эндпоинт", "Forward reasoning_effort to this custom endpoint")),
+                        |ui| {
+                            mono_switch(ui, theme, &mut state.config.custom_sends_effort, true);
+                        },
+                    );
+                    let detected = state.provider_context_windows.get(&pid).copied();
+                    let auto_lbl = match detected {
+                        Some(toks) => format!("{} ({toks})", tr(lang, "Авто", "Auto")),
+                        None => format!("{} ({})", tr(lang, "Авто", "Auto"), DEFAULT_UNKNOWN_CONTEXT_TOKENS),
+                    };
+                    let mut ctx_idx = usize::from(state.custom_context_manual);
+                    let ctx_labels = [auto_lbl.as_str(), tr(lang, "Вручную", "Manual")];
+                    setting_row(ui, theme, None, tr(lang, "Окно контекста", "Context window"), None, |ui| {
+                        if choice_tabs(ui, theme, &ctx_labels, &mut ctx_idx) {
+                            state.custom_context_manual = ctx_idx == 1;
+                            if !state.custom_context_manual {
+                                state.config.custom_context_window = None;
+                            }
+                        }
+                    });
+                    if state.custom_context_manual {
+                        ui.horizontal(|ui| {
+                            ui.add_space(36.0);
+                            ui.label(RichText::new(tr(lang, "Токенов:", "Tokens:")).size(12.0).color(theme.muted));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.custom_context_input)
+                                    .hint_text("128000")
+                                    .desired_width(120.0),
+                            );
+                            if pill_button(ui, theme, tr(lang, "Сохранить", "Save"), false, true).clicked() {
+                                match state.custom_context_input.trim().parse::<u32>() {
+                                    Ok(n) if n > 0 => {
+                                        state.config.custom_context_window = Some(n);
+                                        state.notice = Some(format!("Context window set to {n} tokens"));
+                                    }
+                                    _ => {
+                                        state.error = Some(tr(lang, "Введите положительное целое число токенов", "Enter a positive whole number of tokens").into());
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
             }
         }
     });
@@ -165,7 +272,11 @@ fn provider_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, p: &ModelPr
 
     if selectable_row(ui, theme, Some(provider_icon(&p.id)), &p.title, Some(&sub), active, false) {
         state.config.provider = p.id.clone();
-        state.config.custom_base_url.clear();
+        if p.is_custom {
+            state.model_show_add = true;
+        } else {
+            state.config.custom_base_url.clear();
+        }
         state.probe_provider(&p.id);
     }
 }
@@ -216,6 +327,37 @@ fn draw_model_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 filter: String::new(),
             });
         }
+        inset_divider(ui, theme, 36.0);
+
+        let mut eff_idx = match state.config.reasoning_effort {
+            ReasoningEffort::Auto => 0,
+            ReasoningEffort::Low => 1,
+            ReasoningEffort::Medium => 2,
+            ReasoningEffort::High => 3,
+        };
+        let eff_labels = [
+            tr(lang, "Авто", "Auto"),
+            tr(lang, "Низкая", "Low"),
+            tr(lang, "Средняя", "Medium"),
+            tr(lang, "Высокая", "High"),
+        ];
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Sparkle),
+            tr(lang, "Глубина размышлений", "Reasoning effort"),
+            Some(tr(lang, "Управляет параметром reasoning_effort у совместимых моделей", "Passes reasoning effort to OpenAI, xAI, OpenRouter, and custom endpoints")),
+            |ui| {
+                if choice_tabs(ui, theme, &eff_labels, &mut eff_idx) {
+                    state.config.reasoning_effort = match eff_idx {
+                        1 => ReasoningEffort::Low,
+                        2 => ReasoningEffort::Medium,
+                        3 => ReasoningEffort::High,
+                        _ => ReasoningEffort::Auto,
+                    };
+                }
+            },
+        );
     });
     note(
         ui,

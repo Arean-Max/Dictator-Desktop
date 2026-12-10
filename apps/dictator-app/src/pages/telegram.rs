@@ -34,6 +34,53 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
         return;
     }
 
+    if !state.telegram_reset_diffs.is_empty() {
+        caption(ui, theme, tr(lang, "Сброс разрешений", "Permissions Reset"));
+        card(ui, theme, |ui| {
+            let subtitle = tr(
+                lang,
+                "Настройки были изменены вне Dictator, поэтому ослабленные правила переведены в Ask.",
+                "Telegram settings changed outside Dictator, so loosened rules were reset to Ask.",
+            );
+            setting_row(
+                ui,
+                theme,
+                Some(IconKind::Privacy),
+                tr(lang, "Разрешения Telegram сброшены на «Спросить»", "Telegram permissions were reset to Ask"),
+                Some(subtitle),
+                |ui| {
+                    if let Some(restorable) = state.telegram_restorable.clone()
+                        && pill_button(ui, theme, tr(lang, "Восстановить", "Restore"), false, true).clicked()
+                    {
+                        if state.telegram_review_restore {
+                            state.telegram.policy = restorable;
+                            state.telegram_reset_diffs.clear();
+                            state.telegram_restorable = None;
+                            state.telegram_review_restore = false;
+                            state.save_telegram_state();
+                            state.notice = Some(tr(lang, "Прежние разрешения восстановлены", "Restored previous permissions").into());
+                        } else {
+                            state.telegram_review_restore = true;
+                        }
+                    }
+                    ui.add_space(4.0);
+                    if pill_button(ui, theme, tr(lang, "Оставить как есть", "Keep as is"), false, true).clicked() {
+                        state.telegram_reset_diffs.clear();
+                        state.telegram_restorable = None;
+                        state.telegram_review_restore = false;
+                        state.save_telegram_state();
+                    }
+                },
+            );
+            if state.telegram_review_restore {
+                inset_divider(ui, theme, 0.0);
+                for diff in &state.telegram_reset_diffs {
+                    ui.label(reg_text(&format!("- {diff}"), 11.5, theme.warn));
+                }
+            }
+        });
+    }
+
     caption(ui, theme, tr(lang, "Бот удалённого управления", "Remote Control Bot"));
     if !vault_unlock_card(ui, theme, state) {
         return;
@@ -223,6 +270,29 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             });
         }
+        inset_divider(ui, theme, 0.0);
+        let mut sm_idx = match state.telegram.policy.saved_messages {
+            ActionRule::Allow => 0,
+            ActionRule::Ask => 1,
+            ActionRule::Never => 2,
+        };
+        setting_row(
+            ui,
+            theme,
+            None,
+            tr(lang, "Читать Избранное (Saved Messages)", "Read Saved Messages"),
+            Some(tr(lang, "Чтение и поиск по Избранному без влияния на сохранение", "Reading and searching Saved Messages cleanly")),
+            |ui| {
+                if choice_tabs(ui, theme, &rule_labels, &mut sm_idx) {
+                    state.telegram.policy.saved_messages = match sm_idx {
+                        0 => ActionRule::Allow,
+                        2 => ActionRule::Never,
+                        _ => ActionRule::Ask,
+                    };
+                    changed = true;
+                }
+            },
+        );
         if changed {
             state.save_telegram_state();
         }
@@ -262,4 +332,39 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             }
         }
     });
+
+    if !state.telegram.policy.always_allow.is_empty() {
+        caption(ui, theme, tr(lang, "Разрешено всегда", "Always Allowed Rules"));
+        card(ui, theme, |ui| {
+            let mut forget_target: Option<(String, Option<String>)> = None;
+            for (idx, rule) in state.telegram.policy.always_allow.iter().enumerate() {
+                if idx > 0 {
+                    inset_divider(ui, theme, 0.0);
+                }
+                let place = rule
+                    .title
+                    .as_deref()
+                    .or(rule.chat.as_deref())
+                    .unwrap_or_else(|| tr(lang, "Во всех чатах", "In every chat"));
+                setting_row(ui, theme, None, &rule.action, Some(place), |ui| {
+                    if pill_button(ui, theme, tr(lang, "Забыть", "Forget"), false, true).clicked() {
+                        forget_target = Some((rule.action.clone(), rule.chat.clone()));
+                    }
+                });
+            }
+            if let Some((act, chat)) = forget_target {
+                state.telegram.policy.forget_always(&act, chat.as_deref());
+                state.save_telegram_state();
+            }
+        });
+        note(
+            ui,
+            theme,
+            tr(
+                lang,
+                "В режиме Lockdown и при внешнем контенте подтверждение запрашивается заново.",
+                "Lockdown Mode and external untrusted content always override Always allow rules.",
+            ),
+        );
+    }
 }

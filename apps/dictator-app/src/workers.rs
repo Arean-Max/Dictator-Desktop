@@ -1,18 +1,19 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
 use dictator_dictation::{transcribe_local_whisper_with_bin, AudioCapture, DotScopeStage};
-use dictator_guard::sanitize::fence_untrusted;
+use dictator_guard::sanitize::{fence_untrusted, strip_history_markers};
 use dictator_guard::{ActionRule, TelegramPolicy};
 use dictator_ipc::{serve_ipc, IpcRequest, IpcResponse};
 use dictator_models::{probe_provider_models, HfClient, HfModelFile, LocalModelFile};
-use dictator_proxy::{start_proxy, ProxyPolicy, ProxyState, UpstreamTarget};
+use dictator_proxy::{effective_context_window, start_proxy, ProxyPolicy, ProxyState, UpstreamTarget};
 use dictator_sandbox::{host_memory_stats, host_system_metrics, run_sandboxed, SandboxSpec};
 use dictator_telegram::{
-    classify_intake, split_message, BotOwner, BotUpdate, IntakeDecision, PairingOutcome,
-    TelegramBotClient,
+    classify_intake_scoped, conversation_key, is_stop_command, split_message, BotOwner,
+    BotUpdate, IntakeDecision, PairingOutcome, TelegramBotClient,
 };
 use dictator_vault::SecretVault;
 
@@ -43,6 +44,7 @@ impl AppState {
             "anthropic" => "ANTHROPIC_API_KEY",
             "openai" => "OPENAI_API_KEY",
             "xai" => "XAI_API_KEY",
+            "custom" => "CUSTOM_API_KEY",
             _ => "LOCAL_API_KEY",
         }
     }
@@ -67,6 +69,10 @@ impl AppState {
                 max_tokens: self.config.max_tokens,
             },
             daily_limit: self.config.daily_limit,
+            custom_api: self.config.custom_api,
+            custom_sends_effort: self.config.custom_sends_effort,
+            reasoning_effort: self.config.reasoning_effort,
+            prompt_cache_key: Some(format!("dictator-{}", self.config.provider)),
         }
     }
 
@@ -202,13 +208,18 @@ impl AppState {
         else {
             return;
         };
-        let base_url = if provider.id == self.config.provider && !self.config.custom_base_url.is_empty() {
+        let base_url = if (provider.id == self.config.provider || provider.is_custom)
+            && !self.config.custom_base_url.is_empty()
+        {
             self.config.custom_base_url.clone()
         } else {
             provider.base_url.clone()
         };
+        if base_url.trim().is_empty() {
+            return;
+        }
         let secret_opt = self.read_vault_secret(Self::secret_name_for_provider(&provider.id));
-        if !provider.is_local && secret_opt.is_none() {
+        if !provider.is_local && !provider.is_custom && secret_opt.is_none() {
             return;
         }
         let key = secret_opt.unwrap_or_else(|| "local".into());
@@ -221,6 +232,7 @@ impl AppState {
                         provider_id: pid,
                         status: res.status,
                         models: res.models,
+                        detected_context: res.detected_context_window,
                     });
                 }
                 Err(_) => {
@@ -228,6 +240,7 @@ impl AppState {
                         provider_id: pid,
                         status: dictator_models::HealthStatus::NotRunning,
                         models: Vec::new(),
+                        detected_context: None,
                     });
                 }
             }
@@ -375,6 +388,14 @@ impl AppState {
     }
 
     pub fn build_agent_env(&self) -> AgentEnv {
+        let detected_ctx = self.provider_context_windows.get(&self.config.provider).copied();
+        let context_window = effective_context_window(self.config.custom_context_window, detected_ctx);
+        let enabled_plugins_summary = self
+            .plugins
+            .iter()
+            .filter(|p| p.enabled)
+            .map(|p| (p.title.to_string(), p.summary.to_string()))
+            .collect();
         AgentEnv {
             workspace: self.paths.data_dir.clone(),
             db_path: self.paths.db_file(),
@@ -389,6 +410,9 @@ impl AppState {
             provider: self.config.provider.clone(),
             model: self.config.model.clone(),
             max_tokens: self.config.max_tokens,
+            context_window,
+            is_tainted_session: false,
+            enabled_plugins_summary,
             custom_instructions: self.config.custom_instructions.clone(),
         }
     }
@@ -692,7 +716,10 @@ impl AppState {
         match ev {
             AppEvent::ProxyReady(Ok(port)) => self.proxy_port = port,
             AppEvent::ProxyReady(Err(err)) => self.error = Some(err),
-            AppEvent::ProviderProbed { provider_id, status, models } => {
+            AppEvent::ProviderProbed { provider_id, status, models, detected_context } => {
+                if let Some(ctx) = detected_context {
+                    self.provider_context_windows.insert(provider_id.clone(), ctx);
+                }
                 self.provider_probes.insert(provider_id, (status, models));
             }
             AppEvent::HfSearchDone(Ok(repos)) => {
@@ -927,6 +954,13 @@ impl AppState {
             BotEvent::MessageHandled { sender, summary } => {
                 self.record_activity("telegram", "ok", &format!("{sender}: {summary}"));
             }
+            BotEvent::AlwaysAllowed { action, chat_id, title } => {
+                self.telegram
+                    .policy
+                    .remember_always(&action, Some(chat_id.to_string()), title);
+                self.save_telegram_state();
+                self.record_activity("telegram", "ok", &format!("always allow {action} in {chat_id}"));
+            }
             BotEvent::Error(err) => {
                 self.bot_error = Some(err);
                 self.bot_running = false;
@@ -984,9 +1018,30 @@ async fn request_proxy_completion(
         .to_string())
 }
 
+struct PendingBotEntry {
+    chat_id: i64,
+    thread_id: Option<i64>,
+    conv_key: String,
+    action_kind: String,
+    created: Instant,
+    action: PendingBotAction,
+}
+
 enum PendingBotAction {
-    Prompt(i64, String),
-    Tool(i64, PausedAgentTurn),
+    Prompt(String),
+    Tool(PausedAgentTurn),
+}
+
+struct BotLoopShared {
+    client: Arc<TelegramBotClient>,
+    policy: tokio::sync::Mutex<TelegramPolicy>,
+    histories: tokio::sync::Mutex<HashMap<String, VecDeque<serde_json::Value>>>,
+    pending: tokio::sync::Mutex<HashMap<String, PendingBotEntry>>,
+    active_turns: tokio::sync::Mutex<HashMap<String, tokio::task::AbortHandle>>,
+    seq: AtomicU64,
+    lockdown: bool,
+    env: AgentEnv,
+    tx: mpsc::Sender<AppEvent>,
 }
 
 async fn run_bot_loop(
@@ -1001,6 +1056,7 @@ async fn run_bot_loop(
     speech_lang: String,
     tx: mpsc::Sender<AppEvent>,
 ) {
+    let client = Arc::new(client);
     let Ok(me) = client.get_me().await else {
         let _ = tx.send(AppEvent::BotUpdated(BotEvent::Error(
             "Telegram bot authentication failed".into(),
@@ -1010,10 +1066,18 @@ async fn run_bot_loop(
     };
     let name = me.username.unwrap_or(me.first_name);
     let _ = tx.send(AppEvent::BotUpdated(BotEvent::Connected(name)));
+    let shared = Arc::new(BotLoopShared {
+        client: Arc::clone(&client),
+        policy: tokio::sync::Mutex::new(policy),
+        histories: tokio::sync::Mutex::new(HashMap::new()),
+        pending: tokio::sync::Mutex::new(HashMap::new()),
+        active_turns: tokio::sync::Mutex::new(HashMap::new()),
+        seq: AtomicU64::new(0),
+        lockdown,
+        env,
+        tx: tx.clone(),
+    });
     let mut offset = 0i64;
-    let mut pending: HashMap<String, PendingBotAction> = HashMap::new();
-    let mut history: VecDeque<serde_json::Value> = VecDeque::with_capacity(18);
-    let mut seq = 0u64;
 
     loop {
         let updates = match client.get_updates(offset, 25).await {
@@ -1027,10 +1091,15 @@ async fn run_bot_loop(
                 continue;
             }
         };
+        {
+            let mut pend = shared.pending.lock().await;
+            pend.retain(|_, v| v.created.elapsed().as_secs() < 600);
+        }
         for upd in updates {
             match upd {
                 BotUpdate::Message(msg) => {
-                    match classify_intake(&msg, owner.as_ref()) {
+                    let allow_groups = shared.policy.lock().await.enabled;
+                    match classify_intake_scoped(&msg, owner.as_ref(), allow_groups) {
                         IntakeDecision::PairAttempt(code) => {
                             let now = AppState::now_secs();
                             let outcome = pairing
@@ -1045,7 +1114,12 @@ async fn run_bot_loop(
                                     username: msg.username,
                                 };
                                 owner = Some(new_owner.clone());
-                                let _ = client.send_message(msg.chat_id, "Paired cleanly. Send text or voice messages anytime.").await;
+                                let _ = client
+                                    .send_message(
+                                        msg.chat_id,
+                                        "Paired cleanly. Send text or voice messages anytime.",
+                                    )
+                                    .await;
                                 let _ = tx.send(AppEvent::BotUpdated(BotEvent::Paired(new_owner)));
                             }
                         }
@@ -1063,68 +1137,102 @@ async fn run_bot_loop(
                                     .unwrap_or_else(|e| Err(e.to_string()));
                                     match text {
                                         Ok(spoken) if !spoken.trim().is_empty() => {
-                                            handle_owner_prompt(
-                                                &client,
+                                            spawn_owner_prompt(
+                                                Arc::clone(&shared),
                                                 msg.chat_id,
-                                                &msg.sender_name,
-                                                &spoken,
-                                                &policy,
-                                                lockdown,
-                                                &env,
-                                                &mut history,
-                                                &mut pending,
-                                                &mut seq,
-                                                &tx,
+                                                msg.thread_id,
+                                                msg.sender_name,
+                                                spoken,
                                             )
                                             .await;
                                         }
                                         Ok(_) => {
-                                            let _ = client.send_message(msg.chat_id, "Could not detect speech in voice message.").await;
+                                            let _ = client
+                                                .send_message_in_thread(
+                                                    msg.chat_id,
+                                                    msg.thread_id,
+                                                    "Could not detect speech in voice message.",
+                                                )
+                                                .await;
                                         }
                                         Err(err) => {
-                                            let _ = client.send_message(msg.chat_id, &format!("Voice error: {err}")).await;
+                                            let _ = client
+                                                .send_message_in_thread(
+                                                    msg.chat_id,
+                                                    msg.thread_id,
+                                                    &format!("Voice error: {err}"),
+                                                )
+                                                .await;
                                         }
                                     }
                                 }
                                 Err(err) => {
-                                    let _ = client.send_message(msg.chat_id, &format!("Download error: {err}")).await;
+                                    let _ = client
+                                        .send_message_in_thread(
+                                            msg.chat_id,
+                                            msg.thread_id,
+                                            &format!("Download error: {err}"),
+                                        )
+                                        .await;
                                 }
                             }
                         }
                         IntakeDecision::OwnerText(text) => {
                             let trimmed = text.trim();
+                            if is_stop_command(trimmed) {
+                                let key = conversation_key(msg.chat_id, msg.thread_id);
+                                let aborted = if let Some(handle) =
+                                    shared.active_turns.lock().await.remove(&key)
+                                {
+                                    handle.abort();
+                                    true
+                                } else {
+                                    false
+                                };
+                                let reply = if aborted {
+                                    "Stopped active run in this thread."
+                                } else {
+                                    "No active task in this thread."
+                                };
+                                let _ = client
+                                    .send_message_in_thread(msg.chat_id, msg.thread_id, reply)
+                                    .await;
+                                continue;
+                            }
                             if trimmed == "/start" || trimmed == "/help" {
-                                let help = "Dictator Bot Ready.\nCommands:\n/status - host & model status\nSend any message or voice note to run tools and chat.";
-                                let _ = client.send_message(msg.chat_id, help).await;
+                                let help = "Dictator Bot Ready.\nCommands:\n/status - host & model status\n/stop - cancel running turn in this chat/topic\nSend any message or voice note to run tools and chat.";
+                                let _ = client
+                                    .send_message_in_thread(msg.chat_id, msg.thread_id, help)
+                                    .await;
                                 continue;
                             }
                             if trimmed == "/status" {
-                                let m = host_system_metrics(&env.workspace);
+                                let m = host_system_metrics(&shared.env.workspace);
                                 let status = format!(
                                     "Provider: {} / {}\nSandbox: {:?}\nCPU: {}% ({} cores)\nRAM: {:.1}/{:.1} GB",
-                                    env.provider,
-                                    if env.model.is_empty() { "default" } else { &env.model },
-                                    env.backend,
+                                    shared.env.provider,
+                                    if shared.env.model.is_empty() {
+                                        "default"
+                                    } else {
+                                        &shared.env.model
+                                    },
+                                    shared.env.backend,
                                     m.cpu_percent,
                                     m.cpu_cores,
                                     m.mem_used_gb,
                                     m.mem_total_gb
                                 );
-                                let _ = client.send_message(msg.chat_id, &status).await;
+                                let _ = client
+                                    .send_message_in_thread(msg.chat_id, msg.thread_id, &status)
+                                    .await;
                                 continue;
                             }
-                            handle_owner_prompt(
-                                &client,
+                            spawn_owner_prompt(
+                                Arc::clone(&shared),
                                 msg.chat_id,
-                                &msg.sender_name,
-                                &text,
-                                &policy,
-                                lockdown,
-                                &env,
-                                &mut history,
-                                &mut pending,
-                                &mut seq,
-                                &tx,
+                                msg.thread_id,
+                                msg.sender_name,
+                                text,
                             )
                             .await;
                         }
@@ -1132,38 +1240,113 @@ async fn run_bot_loop(
                     }
                 }
                 BotUpdate::Callback(cb) => {
-                    let is_owner = owner.as_ref().is_some_and(|o| o.user_id == cb.sender_id && o.chat_id == cb.chat_id);
-                    if !is_owner {
+                    let Some(paired) = owner.as_ref() else {
+                        continue;
+                    };
+                    if cb.sender_id != paired.user_id {
                         continue;
                     }
-                    if let Some(tok) = cb.data.strip_prefix("y:") {
-                        let _ = client.answer_callback(&cb.id, "Allowed").await;
-                        if let Some(action) = pending.remove(tok) {
-                            let _ = client.edit_message(cb.chat_id, cb.message_id, "Running...").await;
-                            let _ = client.send_chat_action(cb.chat_id, "typing").await;
-                            match action {
-                                PendingBotAction::Prompt(chat_id, prompt) => {
-                                    execute_tg_turn(&client, chat_id, &prompt, &env, true, &mut history, &mut pending, &mut seq).await;
+                    if let Some(tok) = cb.data.strip_prefix("y:").or_else(|| cb.data.strip_prefix("a:")) {
+                        let is_always = cb.data.starts_with("a:");
+                        let removed = shared.pending.lock().await.remove(tok);
+                        let Some(entry) = removed else {
+                            let _ = client
+                                .answer_callback(
+                                    &cb.id,
+                                    "Request expired. Send it again if you still want to run it.",
+                                )
+                                .await;
+                            continue;
+                        };
+                        let _ = client
+                            .answer_callback(&cb.id, if is_always { "Always allowed" } else { "Allowed" })
+                            .await;
+                        let _ = client.edit_message(cb.chat_id, cb.message_id, "Running...").await;
+                        let _ = client.send_chat_action(entry.chat_id, "typing").await;
+                        if is_always && !shared.lockdown {
+                            let not_tainted = match &entry.action {
+                                PendingBotAction::Tool(p) => !p.tainted,
+                                PendingBotAction::Prompt(_) => true,
+                            };
+                            if not_tainted {
+                                shared.policy.lock().await.remember_always(
+                                    &entry.action_kind,
+                                    Some(entry.chat_id.to_string()),
+                                    None,
+                                );
+                                let _ = shared.tx.send(AppEvent::BotUpdated(BotEvent::AlwaysAllowed {
+                                    action: entry.action_kind.clone(),
+                                    chat_id: entry.chat_id,
+                                    title: None,
+                                }));
+                            }
+                        }
+                        let shared_c = Arc::clone(&shared);
+                        let key = entry.conv_key.clone();
+                        let abort_key = entry.conv_key.clone();
+                        let task = tokio::spawn(async move {
+                            match entry.action {
+                                PendingBotAction::Prompt(prompt) => {
+                                    execute_tg_turn(
+                                        Arc::clone(&shared_c),
+                                        entry.chat_id,
+                                        entry.thread_id,
+                                        entry.conv_key,
+                                        &prompt,
+                                        true,
+                                    )
+                                    .await;
                                 }
-                                PendingBotAction::Tool(chat_id, paused) => {
-                                    let allow_more = policy.full_access && !lockdown;
+                                PendingBotAction::Tool(paused) => {
+                                    let allow_more = {
+                                        let pol = shared_c.policy.lock().await;
+                                        pol.full_access && !shared_c.lockdown && !paused.tainted
+                                    };
                                     match resume_agent_turn(paused, true, allow_more).await {
-                                        Ok(out) => deliver_tg_outcome(&client, chat_id, out, &mut history, &mut pending, &mut seq).await,
+                                        Ok(out) => {
+                                            deliver_tg_outcome(
+                                                &shared_c,
+                                                entry.chat_id,
+                                                entry.thread_id,
+                                                &entry.conv_key,
+                                                out,
+                                            )
+                                            .await
+                                        }
                                         Err(err) => {
-                                            let _ = client.send_message(chat_id, &format!("Agent error: {err}")).await;
+                                            let _ = shared_c
+                                                .client
+                                                .send_message_in_thread(
+                                                    entry.chat_id,
+                                                    entry.thread_id,
+                                                    &format!("Agent error: {err}"),
+                                                )
+                                                .await;
                                         }
                                     }
                                 }
                             }
-                        }
+                            shared_c.active_turns.lock().await.remove(&key);
+                        });
+                        shared
+                            .active_turns
+                            .lock()
+                            .await
+                            .insert(abort_key, task.abort_handle());
                     } else if let Some(tok) = cb.data.strip_prefix("n:") {
-                        let removed = pending.remove(tok);
+                        let removed = shared.pending.lock().await.remove(tok);
                         let _ = client.answer_callback(&cb.id, "Denied").await;
                         let _ = client.edit_message(cb.chat_id, cb.message_id, "Denied").await;
-                        if let Some(PendingBotAction::Tool(chat_id, paused)) = removed
+                        if let Some(PendingBotEntry {
+                            chat_id,
+                            thread_id,
+                            conv_key,
+                            action: PendingBotAction::Tool(paused),
+                            ..
+                        }) = removed
                             && let Ok(out) = resume_agent_turn(paused, false, false).await
                         {
-                            deliver_tg_outcome(&client, chat_id, out, &mut history, &mut pending, &mut seq).await;
+                            deliver_tg_outcome(&shared, chat_id, thread_id, &conv_key, out).await;
                         }
                     }
                 }
@@ -1172,90 +1355,166 @@ async fn run_bot_loop(
     }
 }
 
-async fn handle_owner_prompt(
-    client: &TelegramBotClient,
+async fn spawn_owner_prompt(
+    shared: Arc<BotLoopShared>,
     chat_id: i64,
-    sender: &str,
-    text: &str,
-    policy: &TelegramPolicy,
-    lockdown: bool,
-    env: &AgentEnv,
-    history: &mut VecDeque<serde_json::Value>,
-    pending: &mut HashMap<String, PendingBotAction>,
-    seq: &mut u64,
-    tx: &mpsc::Sender<AppEvent>,
+    thread_id: Option<i64>,
+    sender: String,
+    text: String,
 ) {
-    let rule = policy.evaluate(&chat_id.to_string(), "reply_text", lockdown);
+    let conv_key = conversation_key(chat_id, thread_id);
+    let rule = shared
+        .policy
+        .lock()
+        .await
+        .evaluate_scoped(&chat_id.to_string(), "reply_text", shared.lockdown, false);
     match rule {
         ActionRule::Allow => {
-            let _ = client.send_chat_action(chat_id, "typing").await;
-            let auto_tools = policy.full_access && !lockdown;
-            execute_tg_turn(client, chat_id, text, env, auto_tools, history, pending, seq).await;
-            let _ = tx.send(AppEvent::BotUpdated(BotEvent::MessageHandled {
-                sender: sender.to_string(),
-                summary: "replied".into(),
-            }));
+            let _ = shared.client.send_chat_action(chat_id, "typing").await;
+            let auto_tools = {
+                let pol = shared.policy.lock().await;
+                pol.full_access && !shared.lockdown
+            };
+            let shared_c = Arc::clone(&shared);
+            let key_c = conv_key.clone();
+            let task = tokio::spawn(async move {
+                execute_tg_turn(Arc::clone(&shared_c), chat_id, thread_id, key_c.clone(), &text, auto_tools).await;
+                shared_c.active_turns.lock().await.remove(&key_c);
+                let _ = shared_c.tx.send(AppEvent::BotUpdated(BotEvent::MessageHandled {
+                    sender,
+                    summary: "replied".into(),
+                }));
+            });
+            shared
+                .active_turns
+                .lock()
+                .await
+                .insert(conv_key, task.abort_handle());
         }
         ActionRule::Ask => {
-            *seq += 1;
-            let tok = format!("r{}", *seq);
-            pending.insert(tok.clone(), PendingBotAction::Prompt(chat_id, text.to_string()));
-            let _ = client.send_confirmation(chat_id, "Allow model reply?", &tok).await;
+            let seq = shared.seq.fetch_add(1, Ordering::Relaxed) + 1;
+            let tok = format!("r{seq}");
+            shared.pending.lock().await.insert(
+                tok.clone(),
+                PendingBotEntry {
+                    chat_id,
+                    thread_id,
+                    conv_key,
+                    action_kind: "reply_text".into(),
+                    created: Instant::now(),
+                    action: PendingBotAction::Prompt(text),
+                },
+            );
+            let always_lbl = if !shared.lockdown {
+                Some("Always allow")
+            } else {
+                None
+            };
+            let _ = shared
+                .client
+                .send_confirmation_with_options(
+                    chat_id,
+                    thread_id,
+                    "Allow model reply?",
+                    &tok,
+                    always_lbl,
+                    None,
+                )
+                .await;
         }
         ActionRule::Never => {}
     }
 }
 
 async fn execute_tg_turn(
-    client: &TelegramBotClient,
+    shared: Arc<BotLoopShared>,
     chat_id: i64,
+    thread_id: Option<i64>,
+    conv_key: String,
     text: &str,
-    env: &AgentEnv,
     auto_tools: bool,
-    history: &mut VecDeque<serde_json::Value>,
-    pending: &mut HashMap<String, PendingBotAction>,
-    seq: &mut u64,
 ) {
     let fenced = fence_untrusted("telegram", text, 16_000);
-    history.push_back(serde_json::json!({ "role": "user", "content": fenced }));
-    while history.len() > 16 {
-        history.pop_front();
-    }
-    let msgs: Vec<serde_json::Value> = history.iter().cloned().collect();
-    match run_agent_turn(env.clone(), msgs, auto_tools).await {
-        Ok(outcome) => deliver_tg_outcome(client, chat_id, outcome, history, pending, seq).await,
+    let msgs = {
+        let mut map = shared.histories.lock().await;
+        let q = map.entry(conv_key.clone()).or_insert_with(|| VecDeque::with_capacity(18));
+        q.push_back(serde_json::json!({ "role": "user", "content": fenced }));
+        while q.len() > 16 {
+            q.pop_front();
+        }
+        q.iter().cloned().collect::<Vec<_>>()
+    };
+    match run_agent_turn(shared.env.clone(), msgs, auto_tools).await {
+        Ok(outcome) => deliver_tg_outcome(&shared, chat_id, thread_id, &conv_key, outcome).await,
         Err(err) => {
-            let _ = client.send_message(chat_id, &format!("Model error: {err}")).await;
+            let _ = shared
+                .client
+                .send_message_in_thread(chat_id, thread_id, &format!("Model error: {err}"))
+                .await;
         }
     }
 }
 
 async fn deliver_tg_outcome(
-    client: &TelegramBotClient,
+    shared: &BotLoopShared,
     chat_id: i64,
+    thread_id: Option<i64>,
+    conv_key: &str,
     outcome: AgentTurnOutcome,
-    history: &mut VecDeque<serde_json::Value>,
-    pending: &mut HashMap<String, PendingBotAction>,
-    seq: &mut u64,
 ) {
     match outcome {
         AgentTurnOutcome::Completed { reply, attachments } => {
-            history.push_back(serde_json::json!({ "role": "assistant", "content": reply }));
-            while history.len() > 16 {
-                history.pop_front();
+            let clean_reply = strip_history_markers(&reply);
+            if !clean_reply.is_empty() {
+                let mut map = shared.histories.lock().await;
+                let q = map
+                    .entry(conv_key.to_string())
+                    .or_insert_with(|| VecDeque::with_capacity(18));
+                q.push_back(serde_json::json!({ "role": "assistant", "content": clean_reply }));
+                while q.len() > 16 {
+                    q.pop_front();
+                }
             }
-            for chunk in split_message(&reply, 4096) {
-                let _ = client.send_message(chat_id, &chunk).await;
+            for chunk in split_message(&clean_reply, 4096) {
+                let _ = shared
+                    .client
+                    .send_message_in_thread(chat_id, thread_id, &chunk)
+                    .await;
             }
             for (fname, bytes, caption) in attachments {
-                let _ = client.send_document(chat_id, &fname, bytes, caption.as_deref()).await;
+                let _ = shared
+                    .client
+                    .send_document(chat_id, &fname, bytes, caption.as_deref())
+                    .await;
             }
         }
         AgentTurnOutcome::NeedsConfirmation { summary, paused } => {
-            *seq += 1;
-            let tok = format!("t{}", *seq);
-            pending.insert(tok.clone(), PendingBotAction::Tool(chat_id, paused));
-            let _ = client.send_confirmation(chat_id, &summary, &tok).await;
+            let seq = shared.seq.fetch_add(1, Ordering::Relaxed) + 1;
+            let tok = format!("t{seq}");
+            let action_kind = paused
+                .pending_calls
+                .first()
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| "tool".into());
+            let can_always = !shared.lockdown
+                && !paused.tainted
+                && !matches!(action_kind.as_str(), "delete_messages" | "edit_message");
+            shared.pending.lock().await.insert(
+                tok.clone(),
+                PendingBotEntry {
+                    chat_id,
+                    thread_id,
+                    conv_key: conv_key.to_string(),
+                    action_kind,
+                    created: Instant::now(),
+                    action: PendingBotAction::Tool(paused),
+                },
+            );
+            let always_lbl = can_always.then_some("Always allow");
+            let _ = shared
+                .client
+                .send_confirmation_with_options(chat_id, thread_id, &summary, &tok, always_lbl, None)
+                .await;
         }
     }
 }

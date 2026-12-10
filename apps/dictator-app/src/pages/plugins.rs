@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use dictator_guard::ssrf::is_local_ai_endpoint;
+use dictator_guard::{format_command_line, parse_quoted_command_line, validate_mcp_env};
 use eframe::egui::{self, CornerRadius, Frame, Margin, Sense, Stroke, Ui, Vec2};
 
 use crate::icons::{draw_icon, IconKind};
@@ -223,23 +226,68 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 if !url.is_empty() && !is_local_ai_endpoint(&url) {
                     state.error = Some(tr(lang, "HTTP MCP URL должен указывать на локальный хост", "HTTP MCP URL must point to a local host").into());
                 } else {
-                    let mut parts = cmd_raw.split_whitespace();
-                    let command = parts.next().unwrap_or("").to_string();
-                    let args: Vec<String> = parts.map(String::from).collect();
-                    state.mcp_servers.push(CustomMcpServer {
-                        name: state.mcp_name_input.trim().to_string(),
-                        url,
-                        command,
-                        args,
-                        enabled: true,
-                    });
-                    state.mcp_name_input.clear();
-                    state.mcp_url_input.clear();
-                    state.mcp_command_input.clear();
-                    state.plugins_connect_id = None;
-                    state.save_mcp_servers();
+                    let parsed_cmd = if cmd_raw.is_empty() {
+                        Ok((String::new(), Vec::new()))
+                    } else {
+                        parse_quoted_command_line(&cmd_raw)
+                    };
+                    let mut parsed_env = BTreeMap::new();
+                    let mut env_err = None;
+                    for pair in state.mcp_env_input.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                        if let Some((k, v)) = pair.split_once('=') {
+                            parsed_env.insert(k.trim().to_string(), v.trim().to_string());
+                        } else {
+                            env_err = Some(format!("Use NAME=value in Env: {pair}"));
+                            break;
+                        }
+                    }
+                    let secret_names: Vec<String> = state
+                        .mcp_secrets_input
+                        .split(',')
+                        .map(|s| s.trim().to_ascii_uppercase())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let env_pairs: Vec<(String, String)> =
+                        parsed_env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                    if let Some(err) = env_err {
+                        state.error = Some(err);
+                    } else if let Err(err) = validate_mcp_env(&env_pairs, &secret_names) {
+                        state.error = Some(err);
+                    } else if let Err(err) = parsed_cmd {
+                        state.error = Some(err);
+                    } else if let Ok((command, args)) = parsed_cmd {
+                        state.mcp_servers.push(CustomMcpServer {
+                            name: state.mcp_name_input.trim().to_string(),
+                            url,
+                            command,
+                            args,
+                            env: parsed_env,
+                            secrets: secret_names,
+                            enabled: true,
+                        });
+                        state.mcp_name_input.clear();
+                        state.mcp_url_input.clear();
+                        state.mcp_command_input.clear();
+                        state.mcp_env_input.clear();
+                        state.mcp_secrets_input.clear();
+                        state.plugins_connect_id = None;
+                        state.save_mcp_servers();
+                    }
                 }
             }
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut state.mcp_env_input)
+                    .hint_text("Env: KEY=value, FOO=bar (optional)")
+                    .desired_width(225.0),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut state.mcp_secrets_input)
+                    .hint_text("Secrets: MY_TOKEN (optional)")
+                    .desired_width(225.0),
+            );
         });
         inset_divider(ui, theme, 0.0);
 
@@ -259,12 +307,23 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 let ep_label = if srv.command.is_empty() {
                     srv.url.clone()
                 } else {
-                    format!("{} {}", srv.command, srv.args.join(" "))
+                    format_command_line(&srv.command, &srv.args)
                 };
-                let sub = if let Some(tools) = state.mcp_tools_cache.get(&srv_name) {
-                    format!("{ep_label} · {} tools", tools.len())
-                } else {
+                let mut meta_parts = Vec::new();
+                if !srv.env.is_empty() {
+                    let keys: Vec<String> = srv.env.keys().cloned().collect();
+                    meta_parts.push(format!("env: {}", keys.join(", ")));
+                }
+                if !srv.secrets.is_empty() {
+                    meta_parts.push(format!("secrets: {}", srv.secrets.join(", ")));
+                }
+                if let Some(tools) = state.mcp_tools_cache.get(&srv_name) {
+                    meta_parts.push(format!("{} tools", tools.len()));
+                }
+                let sub = if meta_parts.is_empty() {
                     ep_label
+                } else {
+                    format!("{ep_label} · {}", meta_parts.join(" · "))
                 };
                 setting_row(ui, theme, None, &srv_name, Some(&sub), |ui| {
                     if pill_button(ui, theme, tr(lang, "Тест", "Probe"), false, srv.enabled && has_cmd).clicked() {
