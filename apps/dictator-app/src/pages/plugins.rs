@@ -186,6 +186,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             inset_divider(ui, theme, 36.0);
             let icon = match app.id {
                 "speko" => IconKind::Speko,
+                "aimlapi" => IconKind::AimL,
                 "notion" => IconKind::Notion,
                 "linear" => IconKind::Linear,
                 "github" => IconKind::GitHub,

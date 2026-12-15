@@ -54,6 +54,7 @@ pub enum IconKind {
     Todoist,
     Speko,
     Phone,
+    AimL,
 }
 
 pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) {
@@ -418,6 +419,19 @@ pub fn draw_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) 
             ];
             painter.add(egui::Shape::line(handset, stroke));
             painter.circle_filled(pos2(c.x + s * 0.38, c.y - s * 0.38), s * 0.12, color);
+        }
+        IconKind::AimL => {
+            let tri = vec![
+                pos2(c.x, c.y - s * 0.68),
+                pos2(c.x - s * 0.62, c.y + s * 0.56),
+                pos2(c.x + s * 0.62, c.y + s * 0.56),
+            ];
+            painter.add(egui::Shape::line(tri, stroke));
+            painter.line_segment(
+                [pos2(c.x - s * 0.32, c.y + s * 0.12), pos2(c.x + s * 0.32, c.y + s * 0.12)],
+                stroke,
+            );
+            painter.circle_filled(pos2(c.x, c.y - s * 0.68), s * 0.12, color);
         }
     }
 }

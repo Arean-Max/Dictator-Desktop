@@ -257,7 +257,7 @@ fn icon_and_svg_brand_accuracy() {
         IconKind::Ollama, IconKind::HuggingFace, IconKind::GitHub, IconKind::Notion,
         IconKind::Linear, IconKind::Figma, IconKind::Discord, IconKind::Vercel,
         IconKind::Supabase, IconKind::Gmail, IconKind::Cloudflare, IconKind::Todoist,
-        IconKind::Speko, IconKind::Phone,
+        IconKind::Speko, IconKind::Phone, IconKind::AimL,
     ];
 
     let ctx = egui::Context::default();

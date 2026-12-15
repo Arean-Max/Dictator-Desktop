@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.2 - 2026-12-17
+
+### Upstream Sync (TelegramMessenger/Dictator Dec 10 - Dec 17)
+- **AI/ML API Provider & Key Removal Guard**: Added built-in `aimlapi` provider (`https://api.aimlapi.com/v1`, `openai/chat-completions` chat model filtering, 1-token chat API key verification against public `/models`, and hosted `https://mcp.aimlapi.com/mcp` online app with custom triangle vector icon). Added active-provider key removal guards and Vault failure reporting across Model Account controls.
+- **SSE MCP Transport & Resumable Runtime Downloads**: Added streaming `text/event-stream` (`data:` JSON-RPC) frame parsing for HTTP/HTTPS MCP servers returning early on matching response IDs without hanging. Upgraded `llama-server` / `whisper-cli` GitHub asset downloads with `Range` byte resume, backoff retries, stall timeouts, HTTP 404 clarity, and pinned release fallbacks.
+- **Dictation Vocabulary, Recent History & Whisper Controls**: Added `Custom Vocabulary` (`vocabulary.json` with `0600` permissions, whole-word sentence-capitalized replacement, chain/overlap/nested/conflict checks, AI cleanup glossary prompts, and Whisper hints), in-memory `Recent Dictations` history (`Off / 1 / 5 / 10` limit and `Copy Last Dictation`), curated Whisper model selector (`Tiny`, `Base`, `Small`, `Medium`, `Turbo`, `Large`), auto-detect language shortlist with `"auto"` normalization, pre-encoding `24 MiB` WAV limit check, and Tap-mode cancel hotkey conflict protection.
+- **Telegram Bot, Memory Search & Unicode Query Fixes**: Ignored Telegram service events (`forum_topic_created`, `pinned_message`, `new_chat_title`) cleanly, handled callback queries without `.message`, omitted empty text placeholders on file-only replies, collapsed consecutive polling errors with monotonic `offset`, added whole-token SQLite memory search (`search_memories`), and unified Unicode whitespace tokenization across Feature Search.
+
 ## v0.2.1 - 2026-12-10
 
 ### Full Cross-Platform Upstream Parity (Speko, Phone Calls, Remote SSH & Guardrails)
