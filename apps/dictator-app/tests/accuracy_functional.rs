@@ -608,7 +608,7 @@ fn ipc_state_sync_and_provider_presets_accuracy() {
     let ids: Vec<&str> = providers.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["ollama", "lmstudio", "llamacpp", "hf-local", "openrouter", "anthropic", "openai", "xai", "custom"]
+        ["ollama", "lmstudio", "llamacpp", "hf-local", "openrouter", "aimlapi", "anthropic", "openai", "xai", "custom"]
     );
     assert!(ModelProvider::by_id("ollama").unwrap().auth_headers("local").is_empty());
     assert!(!ModelProvider::by_id("anthropic").unwrap().auth_headers("sk-ant-1").is_empty());
@@ -869,4 +869,49 @@ fn remote_ssh_phone_update_window_and_never_rules() {
 
     state.switch_phone_provider(dictator_core::PhoneCallProviderId::Speko);
     assert_eq!(state.config.phone_provider, dictator_core::PhoneCallProviderId::Speko);
+}
+
+#[test]
+fn dec_upstream_updates_functional_accuracy() {
+    let sse = "event: message\r\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"p\":1}}\r\n\r\nevent: message\r\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"generate_voice\"}]}}\r\n\r\n";
+    let parsed = dictator_app::engines::parse_mcp_sse_reply(2, "text/event-stream; charset=utf-8", sse).unwrap();
+    assert_eq!(parsed["result"]["tools"][0]["name"], "generate_voice");
+    assert!(dictator_app::engines::parse_mcp_sse_reply(2, "text/event-stream", "data: [DONE]\n\n").is_err());
+
+    assert_eq!(dictator_app::engines::select_pinned_engine_tag("llama-server"), Some("b5100"));
+    assert_eq!(dictator_app::engines::select_pinned_engine_tag("whisper-cli"), Some("v1.7.4"));
+
+    let tmp = TempDir::new("dec_upd");
+    let mut state = AppState::bootstrap_with(tmp.paths(), false);
+    state.config.provider = "openai".into();
+    assert!(!state.remove_provider_key("openai"));
+    assert!(state.error.as_deref().is_some_and(|s| s.contains("Switch")));
+    state.error = None;
+    assert!(!state.remove_provider_key("aimlapi"));
+    assert!(state.error.as_deref().is_some_and(|s| s.contains("Unlock Vault")));
+    state.error = None;
+
+    state.vault_pass_input = Zeroizing::new("passphrase-1234".into());
+    state.unlock_vault();
+    {
+        let guard = state.vault.read().unwrap();
+        let v = guard.as_ref().unwrap();
+        v.set("AIMLAPI_API_KEY", "aiml-secret-xyz").unwrap();
+        v.set("OPENAI_API_KEY", "openai-secret-xyz").unwrap();
+    }
+    assert!(!state.remove_provider_key("openai"));
+    assert!(state.read_vault_secret("OPENAI_API_KEY").is_some());
+    state.error = None;
+    assert!(state.remove_provider_key("aimlapi"));
+    assert!(state.read_vault_secret("AIMLAPI_API_KEY").is_none());
+
+    state.dictation_vocab_input = "whisp -> whisper\nDictator Desktop".into();
+    state.save_dictation_vocabulary();
+    assert_eq!(state.dictation_vocab.apply("Whisp runs cleanly."), "Whisper runs cleanly.");
+
+    let hits = dictator_app::search::match_feature_titles(
+        "\u{2003}aimlapi\u{00A0}connect\t",
+        dictator_core::UiLanguage::En,
+    );
+    assert!(hits.contains(&"Connect AI/ML API"));
 }

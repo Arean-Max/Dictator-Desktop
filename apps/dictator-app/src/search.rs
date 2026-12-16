@@ -37,6 +37,9 @@ enum FeatureKind {
     ToggleDictationSounds,
     ToggleDictationCleanup,
     ToggleCopyOnly,
+    CopyLastDictation,
+    SetDictationHistoryLimit,
+    OpenVocabulary,
     ThemeSelector,
     LanguageSelector,
     ToggleAgentRunning,
@@ -494,6 +497,24 @@ const FEATURES: &[FeatureSpec] = &[
         kind: FeatureKind::CheckUpdates,
     },
     FeatureSpec {
+        icon: IconKind::AimL,
+        title_ru: "Подключить AI/ML API",
+        title_en: "Connect AI/ML API",
+        sub_ru: "Переключает провайдер ИИ на AI/ML API (api.aimlapi.com/v1)",
+        sub_en: "Switches AI runtime provider to AI/ML API chat models",
+        keywords: "aimlapi aiml ai/ml api claude sonnet chat провайдер ии модель",
+        kind: FeatureKind::ConnectProvider("aimlapi"),
+    },
+    FeatureSpec {
+        icon: IconKind::Secrets,
+        title_ru: "API-ключ AI/ML API (AIMLAPI_API_KEY)",
+        title_en: "AI/ML API Key (AIMLAPI_API_KEY)",
+        sub_ru: "Перейти в Секреты для сохранения ключа AI/ML API",
+        sub_en: "Open Secrets vault with AIMLAPI_API_KEY prefilled",
+        keywords: "aimlapi aiml api key secret vault ключ секрет",
+        kind: FeatureKind::OpenSecret("AIMLAPI_API_KEY"),
+    },
+    FeatureSpec {
         icon: IconKind::Home,
         title_ru: "О программе Dictator",
         title_en: "About Dictator",
@@ -501,6 +522,33 @@ const FEATURES: &[FeatureSpec] = &[
         sub_en: "Open version, platform, and license summary dialog",
         keywords: "about version info license о программе версия",
         kind: FeatureKind::AboutModal,
+    },
+    FeatureSpec {
+        icon: IconKind::Dictation,
+        title_ru: "Скопировать последнюю диктовку",
+        title_en: "Copy Last Dictation",
+        sub_ru: "Копирует последний распознанный текст в буфер обмена",
+        sub_en: "Copies the most recent dictation result to the clipboard",
+        keywords: "copy last dictation clipboard history скопировать диктовку буфер",
+        kind: FeatureKind::CopyLastDictation,
+    },
+    FeatureSpec {
+        icon: IconKind::Dictation,
+        title_ru: "Лимит истории диктовки",
+        title_en: "Dictation History Limit",
+        sub_ru: "Выбирает хранение 0, 1, 5 или 10 последних диктовок",
+        sub_en: "Sets how many recent dictations are retained (Off / 1 / 5 / 10)",
+        keywords: "dictation history limit off 1 5 10 история диктовки",
+        kind: FeatureKind::SetDictationHistoryLimit,
+    },
+    FeatureSpec {
+        icon: IconKind::Wand,
+        title_ru: "Пользовательский словарь диктовки",
+        title_en: "Custom Dictation Vocabulary",
+        sub_ru: "Настройка замен услышано -> записано и подсказок Whisper",
+        sub_en: "Configure heard -> written replacements and Whisper hints",
+        keywords: "vocabulary dictionary terms hints whisper glossary словарь диктовки",
+        kind: FeatureKind::OpenVocabulary,
     },
     FeatureSpec {
         icon: IconKind::Chat,
@@ -513,12 +561,16 @@ const FEATURES: &[FeatureSpec] = &[
     },
 ];
 
-pub fn match_feature_titles(query: &str, lang: UiLanguage) -> Vec<&'static str> {
-    let words: Vec<String> = query
+pub fn tokenize_search_query(query: &str) -> Vec<String> {
+    query
         .split_whitespace()
         .map(|w| w.to_lowercase())
         .filter(|w| !w.is_empty())
-        .collect();
+        .collect()
+}
+
+pub fn match_feature_titles(query: &str, lang: UiLanguage) -> Vec<&'static str> {
+    let words = tokenize_search_query(query);
     if words.is_empty() {
         return Vec::new();
     }
@@ -532,11 +584,7 @@ pub fn match_feature_titles(query: &str, lang: UiLanguage) -> Vec<&'static str> 
 pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
     let query = state.search_query.trim().to_string();
-    let words: Vec<String> = query
-        .split_whitespace()
-        .map(|w| w.to_lowercase())
-        .filter(|w| !w.is_empty())
-        .collect();
+    let words = tokenize_search_query(&query);
 
     let matched: Vec<&'static FeatureSpec> = FEATURES
         .iter()
@@ -835,6 +883,30 @@ fn draw_feature_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, spec: &
             }
             FeatureKind::ToggleCopyOnly => {
                 mono_switch(ui, theme, &mut state.config.dictation_copy_only, true);
+            }
+            FeatureKind::CopyLastDictation => {
+                let has_copy = state.dictation_history.latest().is_some() || !state.last_transcript.is_empty();
+                if pill_button(ui, theme, tr(lang, "Копировать", "Copy"), false, has_copy).clicked() {
+                    state.copy_last_dictation(Some(ui.ctx()));
+                }
+            }
+            FeatureKind::SetDictationHistoryLimit => {
+                let limits = [0u8, 1, 5, 10];
+                let mut idx = limits
+                    .iter()
+                    .position(|l| *l == state.config.dictation_history_limit)
+                    .unwrap_or(1);
+                if choice_tabs(ui, theme, &[tr(lang, "Выкл", "Off"), "1", "5", "10"], &mut idx) {
+                    let lim = limits[idx];
+                    state.config.dictation_history_limit = lim;
+                    state.dictation_history.set_limit(lim);
+                }
+            }
+            FeatureKind::OpenVocabulary => {
+                if pill_button(ui, theme, tr(lang, "Открыть", "Open"), false, true).clicked() {
+                    state.section = Section::Dictation;
+                    state.search_query.clear();
+                }
             }
             FeatureKind::ThemeSelector => {
                 let mut idx = match state.config.theme {

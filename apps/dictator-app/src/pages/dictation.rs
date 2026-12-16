@@ -102,7 +102,23 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             }),
             |ui| {
                 if choice_tabs(ui, theme, &mode_labels, &mut mode_idx) {
-                    state.config.dictation_toggle_mode = mode_idx == 1;
+                    if mode_idx == 1
+                        && state
+                            .config
+                            .dictation_hotkey
+                            .eq_ignore_ascii_case(&state.config.dictation_cancel_hotkey)
+                    {
+                        state.error = Some(
+                            tr(
+                                lang,
+                                "Сочетание отмены не может совпадать с клавишей диктовки.",
+                                "Cancel shortcut cannot match the dictation hotkey in Tap mode.",
+                            )
+                            .into(),
+                        );
+                    } else {
+                        state.config.dictation_toggle_mode = mode_idx == 1;
+                    }
                 }
             },
         );
@@ -172,6 +188,84 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 }
             },
         );
+        if state.dictation_more_open {
+            let unpulled: Vec<_> = dictator_dictation::curated_whisper_models()
+                .iter()
+                .copied()
+                .filter(|p| {
+                    !speech_models
+                        .iter()
+                        .any(|m| m.id.eq_ignore_ascii_case(p.filename))
+                })
+                .collect();
+            if !unpulled.is_empty() {
+                inset_divider(ui, theme, 36.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(36.0);
+                    ui.label(reg_text(
+                        tr(lang, "Модели:", "Models:"),
+                        11.5,
+                        theme.muted,
+                    ));
+                    let busy = state.hf_download.is_some();
+                    for preset in unpulled {
+                        let short = preset.id.split('-').next().unwrap_or(preset.id);
+                        let lbl = if preset.size_mb >= 1000 {
+                            format!("{short} {:.1}G", preset.size_mb as f32 / 1000.0)
+                        } else {
+                            format!("{short} {}M", preset.size_mb)
+                        };
+                        if pill_button(ui, theme, &lbl, false, !busy)
+                            .on_hover_text(format!("{} ({})", preset.label, preset.filename))
+                            .clicked()
+                        {
+                            state.whisper_download_preset = Some(preset.id.to_string());
+                            state.download_hf_file(
+                                "ggerganov/whisper.cpp".into(),
+                                dictator_models::HfModelFile {
+                                    rfilename: preset.filename.into(),
+                                    size: Some(u64::from(preset.size_mb) * 1_000_000),
+                                    sha256: None,
+                                },
+                            );
+                        }
+                    }
+                });
+            }
+            inset_divider(ui, theme, 36.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(36.0);
+                ui.label(reg_text(
+                    tr(lang, "Языки:", "Languages:"),
+                    11.5,
+                    theme.muted,
+                ));
+                for opt in dictator_dictation::curated_whisper_languages() {
+                    let selected = state
+                        .config
+                        .whisper_languages
+                        .iter()
+                        .any(|c| c.eq_ignore_ascii_case(opt.code));
+                    let opt_label = tr(lang, opt.label_ru, opt.label_en);
+                    let lbl = opt.code.to_ascii_uppercase();
+                    let resp = if selected {
+                        primary_pill_button(ui, theme, &lbl, true)
+                    } else {
+                        pill_button(ui, theme, &lbl, false, true)
+                    };
+                    if resp.on_hover_text(opt_label).clicked() {
+                        if selected {
+                            state
+                                .config
+                                .whisper_languages
+                                .retain(|c| !c.eq_ignore_ascii_case(opt.code));
+                        } else {
+                            state.config.whisper_languages.push(opt.code.into());
+                        }
+                    }
+                }
+            });
+        }
         for item in &speech_models {
             inset_divider(ui, theme, 36.0);
             let active = state.config.whisper_model == item.path.to_string_lossy();
@@ -366,6 +460,101 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
     ui.add_space(8.0);
     draw_hud_preview(ui, theme, state);
+
+    ui.add_space(10.0);
+    caption(ui, theme, tr(lang, "Словарь и история", "Vocabulary & History"));
+    card(ui, theme, |ui| {
+        let vocab_sub = if state.dictation_vocab.rejected.is_empty() {
+            format!(
+                "{} · {} -> {}",
+                tr(lang, "Термины и автозамены для Whisper и ИИ-обработки", "Whole-word replacements and glossary hints"),
+                tr(lang, "услышано", "heard"),
+                tr(lang, "записать", "written"),
+            )
+        } else {
+            format!(
+                "{} ({} {})",
+                tr(lang, "Часть строк словаря пропущена при проверке", "Some vocabulary lines were skipped"),
+                state.dictation_vocab.rejected.len(),
+                tr(lang, "шт.", "items"),
+            )
+        };
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Wand),
+            tr(lang, "Пользовательский словарь", "Custom Vocabulary"),
+            Some(&vocab_sub),
+            |ui| {
+                if primary_pill_button(ui, theme, tr(lang, "Сохранить", "Save"), true).clicked() {
+                    state.save_dictation_vocabulary();
+                }
+            },
+        );
+        ui.add_space(4.0);
+        ui.add(
+            egui::TextEdit::multiline(&mut state.dictation_vocab_input)
+                .desired_rows(3)
+                .desired_width(ui.available_width())
+                .hint_text(tr(
+                    lang,
+                    "виспр -> Whisper\nDictator Desktop",
+                    "whisp -> Whisper\nDictator Desktop",
+                )),
+        );
+
+        inset_divider(ui, theme, 36.0);
+        let limits = [0u8, 1, 5, 10];
+        let limit_labels = [tr(lang, "Выкл", "Off"), "1", "5", "10"];
+        let mut limit_idx = limits
+            .iter()
+            .position(|l| *l == state.config.dictation_history_limit)
+            .unwrap_or(1);
+        let has_copy = state.dictation_history.latest().is_some() || !state.last_transcript.is_empty();
+        setting_row(
+            ui,
+            theme,
+            Some(IconKind::Dictation),
+            tr(lang, "История диктовки", "Recent Dictations"),
+            Some(tr(
+                lang,
+                "Хранит недавние распознавания в памяти сеанса для быстрого копирования",
+                "Keeps recent local transcriptions in session RAM for one-click copy",
+            )),
+            |ui| {
+                if choice_tabs(ui, theme, &limit_labels, &mut limit_idx) {
+                    let lim = limits[limit_idx];
+                    state.config.dictation_history_limit = lim;
+                    state.dictation_history.set_limit(lim);
+                }
+                ui.add_space(6.0);
+                if pill_button(ui, theme, tr(lang, "Копировать последнюю", "Copy Last"), false, has_copy).clicked() {
+                    state.copy_last_dictation(Some(ui.ctx()));
+                }
+                if !state.dictation_history.entries().is_empty() {
+                    ui.add_space(4.0);
+                    if pill_button(ui, theme, tr(lang, "Очистить", "Clear"), true, true).clicked() {
+                        state.dictation_history.clear();
+                    }
+                }
+            },
+        );
+        let hist_items: Vec<String> = state
+            .dictation_history
+            .entries()
+            .into_iter()
+            .map(|e| e.text.clone())
+            .collect();
+        for entry_text in hist_items {
+            inset_divider(ui, theme, 36.0);
+            setting_row(ui, theme, Some(IconKind::Dictation), &entry_text, None, |ui| {
+                if pill_button(ui, theme, tr(lang, "Копировать", "Copy"), false, true).clicked() {
+                    ui.ctx().copy_text(entry_text.clone());
+                    state.notice = Some(tr(lang, "Скопировано из истории", "Copied from history").into());
+                }
+            });
+        }
+    });
 }
 
 fn draw_hud_preview(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
