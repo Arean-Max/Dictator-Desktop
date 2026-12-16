@@ -4,7 +4,10 @@ use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use dictator_core::{rotate_backup_file, AppPaths, HarnessConfig, Journal, UsageCounter};
-use dictator_dictation::{AudioCapture, DotScopeSimulation, DotScopeTuning};
+use dictator_dictation::{
+    load_vocabulary_file, save_vocabulary_file, AudioCapture, DictationHistory,
+    DictationVocabulary, DotScopeSimulation, DotScopeTuning,
+};
 use dictator_guard::{
     migrate_never_to_tool_rules, RememberedAnswers, TelegramPolicy, UpdateNetworkWindow,
 };
@@ -242,6 +245,10 @@ pub struct AppState {
     pub dictation_enabled: bool,
     pub dictation_side: usize,
     pub dictation_ai_cleanup: bool,
+    pub dictation_history: DictationHistory,
+    pub dictation_vocab: DictationVocabulary,
+    pub dictation_vocab_input: String,
+    pub whisper_download_preset: Option<String>,
     pub hotkey_picker_open: bool,
     pub input_devices: Vec<String>,
     pub capture: Option<AudioCapture>,
@@ -422,6 +429,16 @@ impl AppState {
         if !config.is_remote_backend() {
             let _ = ensure_workspace_opencode_config(&paths.data_dir);
         }
+        let vocab_terms = match load_vocabulary_file(&paths.data_dir.join("vocabulary.json")) {
+            Ok(terms) => terms,
+            Err(err) => {
+                journal.log("dictation", &format!("failed to read vocabulary.json: {err}"));
+                Vec::new()
+            }
+        };
+        let dictation_vocab_input = DictationVocabulary::render_lines(&vocab_terms);
+        let dictation_vocab = DictationVocabulary::compile(&vocab_terms, Vec::new());
+        let dictation_history = DictationHistory::new(config.dictation_history_limit);
         let mut state = Self {
             section: Section::Home,
             search_query: String::new(),
@@ -493,6 +510,10 @@ impl AppState {
             dictation_enabled: true,
             dictation_side: 1,
             dictation_ai_cleanup: false,
+            dictation_history,
+            dictation_vocab,
+            dictation_vocab_input,
+            whisper_download_preset: None,
             hotkey_picker_open: false,
             input_devices: dictator_dictation::list_input_devices(),
             capture: None,
@@ -608,6 +629,36 @@ impl AppState {
 
     pub fn save_mcp_servers(&self) {
         save_json(&self.paths.data_dir.join("mcp.json"), &self.mcp_servers);
+    }
+
+    pub fn save_dictation_vocabulary(&mut self) {
+        let now = Self::now_secs();
+        let (entries, pre_rejected) = DictationVocabulary::parse_lines(&self.dictation_vocab_input, now);
+        let compiled = DictationVocabulary::compile(&entries, pre_rejected);
+        let rejected_lines: std::collections::HashSet<&str> =
+            compiled.rejected.iter().map(|r| r.line.as_str()).collect();
+        let valid_entries: Vec<dictator_dictation::DictationTerm> = entries
+            .into_iter()
+            .filter(|e| {
+                let key = e.heard.first().map(|h| h.as_str()).unwrap_or(e.written.as_str());
+                !rejected_lines.contains(key)
+            })
+            .collect();
+        if let Err(err) = save_vocabulary_file(&self.paths.data_dir.join("vocabulary.json"), &valid_entries) {
+            self.error = Some(err);
+            return;
+        }
+        let rejected_count = compiled.rejected.len();
+        let saved_count = valid_entries.len();
+        if rejected_count == 0 {
+            self.dictation_vocab_input = DictationVocabulary::render_lines(&valid_entries);
+            self.notice = Some(format!("Saved {saved_count} vocabulary entries"));
+        } else {
+            self.notice = Some(format!(
+                "Saved {saved_count} vocabulary entries ({rejected_count} skipped)"
+            ));
+        }
+        self.dictation_vocab = compiled;
     }
 
     pub fn save_plugin_flags(&self) {

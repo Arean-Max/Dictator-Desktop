@@ -214,12 +214,20 @@ fn draw_lookup_tab(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 .desired_width(ui.available_width()),
         );
         inset_divider(ui, theme, 0.0);
-        let q = state.memory_query.trim().to_lowercase();
-        let hits: Vec<_> = state
-            .memories
-            .iter()
-            .filter(|m| q.is_empty() || m.content.to_lowercase().contains(&q) || m.kind.as_str().contains(&q))
-            .collect();
+        let q = state.memory_query.trim();
+        let hits: Vec<dictator_sandbox::MemoryRecord> = if q.is_empty() {
+            state.memories.clone()
+        } else if let Some(store) = &state.memory_store {
+            store.search_memories(q, 50).unwrap_or_default()
+        } else {
+            let ql = q.to_lowercase();
+            state
+                .memories
+                .iter()
+                .filter(|m| m.content.to_lowercase().contains(&ql) || m.kind.as_str().contains(&ql))
+                .cloned()
+                .collect()
+        };
         if hits.is_empty() {
             note(ui, theme, tr(lang, "Совпадений не найдено.", "No matching memories found."));
         } else {

@@ -2,7 +2,7 @@ use std::io::{BufRead, Write};
 
 use dictator_core::{AppPaths, HarnessConfig};
 use dictator_ipc::{handle_mcp_request, send_ipc, IpcRequest};
-use dictator_models::{curated_presets, scan_local_models, HfClient};
+use dictator_models::{curated_presets, scan_local_models, HfClient, ModelProvider};
 use dictator_sandbox::{
     build_remote_credentials_script, detect_backend, generate_hex_secret_64, host_memory_stats,
 };
@@ -119,6 +119,9 @@ async fn send_command(paths: &AppPaths, req: &IpcRequest) -> Result<(), String> 
 
 fn print_models(paths: &AppPaths, cfg: &HarnessConfig) -> Result<(), String> {
     println!("active: {} / {}", cfg.provider, if cfg.model.is_empty() { "(none)" } else { &cfg.model });
+    for p in ModelProvider::builtin() {
+        println!("provider {:<12} {}", p.id, p.base_url);
+    }
     for preset in curated_presets() {
         println!("preset  {:<12} {:<36} (~{} MB RAM)", preset.id, preset.repo_id, preset.min_ram_mb);
     }
