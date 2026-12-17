@@ -20,6 +20,7 @@ fn cli_doctor_models_and_mcp_stdio_accuracy() {
     assert!(mod_out.status.success());
     let mod_txt = String::from_utf8_lossy(&mod_out.stdout);
     assert!(mod_txt.contains("active:"));
+    assert!(mod_txt.contains("provider aimlapi"));
     assert!(mod_txt.contains("preset"));
     assert!(mod_txt.contains("qwen"));
 

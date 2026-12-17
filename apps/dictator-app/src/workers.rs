@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
-use dictator_dictation::{transcribe_local_whisper_with_bin, AudioCapture, DotScopeStage};
+use dictator_dictation::{
+    transcribe_local_whisper_with_hints, AudioCapture, DotScopeStage,
+};
 use dictator_guard::sanitize::{fence_untrusted, strip_history_markers};
 use dictator_guard::{ActionRule, TelegramPolicy};
 use dictator_ipc::{serve_ipc, IpcRequest, IpcResponse};
@@ -46,10 +48,48 @@ impl AppState {
             "openrouter" => "OPENROUTER_API_KEY",
             "anthropic" => "ANTHROPIC_API_KEY",
             "openai" => "OPENAI_API_KEY",
+            "aimlapi" => "AIMLAPI_API_KEY",
             "xai" => "XAI_API_KEY",
             "custom" => "CUSTOM_API_KEY",
             _ => "LOCAL_API_KEY",
         }
+    }
+
+    pub fn remove_provider_key(&mut self, provider_id: &str) -> bool {
+        if self.config.provider == provider_id {
+            self.error = Some("Switch to a different active model provider before disconnecting this account.".into());
+            return false;
+        }
+        let key_name = Self::secret_name_for_provider(provider_id);
+        let guard = self.vault.read().unwrap_or_else(|e| e.into_inner());
+        let Some(v) = guard.as_ref() else {
+            self.error = Some("Unlock Vault before removing stored API keys.".into());
+            return false;
+        };
+        if let Err(err) = v.remove(key_name) {
+            self.error = Some(format!("Vault refused to remove {key_name}: {err}"));
+            return false;
+        }
+        drop(guard);
+        self.provider_probes.remove(provider_id);
+        self.notice = Some(format!("Removed {key_name} from SecretVault"));
+        true
+    }
+
+    pub fn copy_last_dictation(&mut self, ctx: Option<&eframe::egui::Context>) {
+        let text = self
+            .dictation_history
+            .latest()
+            .map(str::to_string)
+            .unwrap_or_else(|| self.last_transcript.clone());
+        if text.trim().is_empty() {
+            return;
+        }
+        apply_dictation_output(&text, true, false);
+        if let Some(c) = ctx {
+            c.copy_text(text);
+        }
+        self.notice = Some("Copied last dictation".into());
     }
 
     fn build_upstream_target(&self) -> UpstreamTarget {
@@ -656,14 +696,18 @@ impl AppState {
             );
             let model_path = self.resolve_whisper_model_path();
             let lang = self.config.speech_language.clone();
+            let shortlist = self.config.whisper_languages.clone();
+            let hints = self.dictation_vocab.hints.clone();
             let whisper_bin = self.paths.find_binary(&["whisper-cli", "whisper-cpp", "main"]);
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let res = match cap.finish() {
-                    Ok(samples) => transcribe_local_whisper_with_bin(
+                    Ok(samples) => transcribe_local_whisper_with_hints(
                         &samples,
                         &model_path,
                         &lang,
+                        &shortlist,
+                        &hints,
                         whisper_bin.as_deref(),
                     )
                     .map_err(|e| e.to_string()),
@@ -941,10 +985,13 @@ impl AppState {
                 }
             }
             AppEvent::WhisperCompleted(res) => match res {
-                Ok(text) => {
+                Ok(raw_text) => {
                     self.dot_scope.stage = DotScopeStage::Done;
+                    let text = self.dictation_vocab.apply(&raw_text);
                     self.last_transcript = text.clone();
                     if !text.is_empty() {
+                        self.dictation_history.set_limit(self.config.dictation_history_limit);
+                        self.dictation_history.record(&text, Self::now_secs());
                         play_dictation_tone(
                             dictator_dictation::DictationTone::Done,
                             self.config.dictation_sounds,
@@ -957,9 +1004,12 @@ impl AppState {
                             let model = if self.config.model.is_empty() { "default".to_string() } else { self.config.model.clone() };
                             let tx = self.tx.clone();
                             let fallback = text.clone();
+                            let sys_prompt = self.dictation_vocab.format_cleanup_system_prompt(
+                                "Fix dictation punctuation and typos only. Output the cleaned text only.",
+                            );
                             self.runtime.spawn(async move {
                                 let msgs = vec![
-                                    serde_json::json!({ "role": "system", "content": "Fix dictation punctuation and typos only. Output the cleaned text only." }),
+                                    serde_json::json!({ "role": "system", "content": sys_prompt }),
                                     serde_json::json!({ "role": "user", "content": text }),
                                 ];
                                 match request_proxy_completion(port, &token, &model, 512, msgs).await {
@@ -993,8 +1043,9 @@ impl AppState {
             AppEvent::TranscriptCleaned(res) => {
                 let final_text = match res {
                     Ok(cleaned) => {
-                        self.last_transcript = cleaned.clone();
-                        cleaned
+                        let applied = self.dictation_vocab.apply(&cleaned);
+                        self.last_transcript = applied.clone();
+                        applied
                     }
                     Err(raw) => raw,
                 };
@@ -1108,6 +1159,7 @@ impl AppState {
             BotEvent::Connected(name) => {
                 self.bot_username = Some(name);
                 self.bot_error = None;
+                self.bot_running = true;
                 self.record_activity("telegram", "ok", "bot api connected");
             }
             BotEvent::Paired(owner) => {
@@ -1229,7 +1281,7 @@ async fn run_bot_loop(
         return;
     };
     let name = me.username.unwrap_or(me.first_name);
-    let _ = tx.send(AppEvent::BotUpdated(BotEvent::Connected(name)));
+    let _ = tx.send(AppEvent::BotUpdated(BotEvent::Connected(name.clone())));
     let shared = Arc::new(BotLoopShared {
         client: Arc::clone(&client),
         policy: tokio::sync::Mutex::new(policy),
@@ -1242,15 +1294,25 @@ async fn run_bot_loop(
         tx: tx.clone(),
     });
     let mut offset = 0i64;
+    let mut outage_logged = false;
 
     loop {
         let updates = match client.get_updates(offset, 25).await {
             Ok((next, list)) => {
-                offset = next;
+                if next > offset {
+                    offset = next;
+                }
+                if outage_logged {
+                    outage_logged = false;
+                    let _ = tx.send(AppEvent::BotUpdated(BotEvent::Connected(name.clone())));
+                }
                 list
             }
             Err(err) => {
-                let _ = tx.send(AppEvent::BotUpdated(BotEvent::Error(err.to_string())));
+                if !outage_logged {
+                    outage_logged = true;
+                    let _ = tx.send(AppEvent::BotUpdated(BotEvent::Error(err.to_string())));
+                }
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 continue;
             }
@@ -1425,7 +1487,9 @@ async fn run_bot_loop(
                         let _ = client
                             .answer_callback(&cb.id, if is_always { "Always allowed" } else { "Allowed" })
                             .await;
-                        let _ = client.edit_message(cb.chat_id, cb.message_id, "Running...").await;
+                        if cb.chat_id != 0 && cb.message_id > 0 {
+                            let _ = client.edit_message(cb.chat_id, cb.message_id, "Running...").await;
+                        }
                         let _ = client.send_chat_action(entry.chat_id, "typing").await;
                         if is_always && !shared.lockdown {
                             let not_tainted = match &entry.action {
@@ -1500,7 +1564,9 @@ async fn run_bot_loop(
                     } else if let Some(tok) = cb.data.strip_prefix("n:") {
                         let removed = shared.pending.lock().await.remove(tok);
                         let _ = client.answer_callback(&cb.id, "Denied").await;
-                        let _ = client.edit_message(cb.chat_id, cb.message_id, "Denied").await;
+                        if cb.chat_id != 0 && cb.message_id > 0 {
+                            let _ = client.edit_message(cb.chat_id, cb.message_id, "Denied").await;
+                        }
                         if let Some(PendingBotEntry {
                             chat_id,
                             thread_id,
@@ -1639,10 +1705,17 @@ async fn deliver_tg_outcome(
                     q.pop_front();
                 }
             }
-            for chunk in split_message(&clean_reply, 4096) {
+            if !clean_reply.trim().is_empty() {
+                for chunk in split_message(&clean_reply, 4096) {
+                    let _ = shared
+                        .client
+                        .send_message_in_thread(chat_id, thread_id, &chunk)
+                        .await;
+                }
+            } else if attachments.is_empty() {
                 let _ = shared
                     .client
-                    .send_message_in_thread(chat_id, thread_id, &chunk)
+                    .send_message_in_thread(chat_id, thread_id, "Done.")
                     .await;
             }
             for (fname, bytes, caption) in attachments {

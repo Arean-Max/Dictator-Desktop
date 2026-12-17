@@ -1,8 +1,9 @@
+use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use dictator_guard::ssrf::validate_public_url;
+use dictator_guard::ssrf::{is_local_ai_endpoint, validate_public_url};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
@@ -109,23 +110,7 @@ async fn install_engine_asset(engine: &str, cache_dir: &Path, bin_dir: &Path) ->
         _ => return Err("unknown engine".into()),
     };
     let client = http_client()?;
-    let api_url = format!("https://api.github.com/repos/{repo}/releases?per_page=10");
-    let releases: Vec<serde_json::Value> = client
-        .get(api_url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let asset = releases
-        .iter()
-        .filter(|rel| !rel["draft"].as_bool().unwrap_or(false))
-        .filter_map(|rel| rel["assets"].as_array())
-        .find_map(|assets| select_platform_asset(assets, engine, cfg!(windows)))
-        .ok_or_else(|| format!("no prebuilt {engine} binary archive in recent GitHub releases for this OS"))?;
+    let asset = fetch_release_asset(&client, repo, engine).await?;
     let dl_url = asset["browser_download_url"]
         .as_str()
         .ok_or("missing download URL")?;
@@ -138,15 +123,11 @@ async fn install_engine_asset(engine: &str, cache_dir: &Path, bin_dir: &Path) ->
     let extract_dir = cache_dir.join(format!("ex-{stamp}"));
     std::fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
 
-    let bytes = client
-        .get(dl_url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .bytes()
-        .await
-        .map_err(|e| e.to_string())?;
-    std::fs::write(&archive_path, &bytes).map_err(|e| e.to_string())?;
+    if let Err(err) = download_file_resumable(dl_url, &archive_path).await {
+        let _ = std::fs::remove_file(&archive_path);
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        return Err(err);
+    }
 
     let unpacked = unpack_archive(&archive_path, &extract_dir).await;
     let _ = std::fs::remove_file(&archive_path);
@@ -162,6 +143,140 @@ async fn install_engine_asset(engine: &str, cache_dir: &Path, bin_dir: &Path) ->
         return Err(format!("{engine} binary was not found inside downloaded archive"));
     }
     Ok(format!("installed {engine}"))
+}
+
+pub fn select_pinned_engine_tag(engine: &str) -> Option<&'static str> {
+    match engine {
+        "llama-server" => Some("b5100"),
+        "whisper-cli" => Some("v1.7.4"),
+        _ => None,
+    }
+}
+
+async fn fetch_release_asset(
+    client: &reqwest::Client,
+    repo: &str,
+    engine: &str,
+) -> Result<serde_json::Value, String> {
+    let api_url = format!("https://api.github.com/repos/{repo}/releases?per_page=10");
+    let resp = client
+        .get(&api_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = resp.status();
+    if status.is_success() {
+        let releases: Vec<serde_json::Value> = resp.json().await.map_err(|e| e.to_string())?;
+        if let Some(found) = releases
+            .iter()
+            .filter(|rel| !rel["draft"].as_bool().unwrap_or(false))
+            .filter_map(|rel| rel["assets"].as_array())
+            .find_map(|assets| select_platform_asset(assets, engine, cfg!(windows)))
+        {
+            return Ok(found.clone());
+        }
+    } else if status.as_u16() != 404 {
+        return Err(format!("GitHub releases API returned HTTP {status} for {repo}"));
+    }
+
+    if let Some(tag) = select_pinned_engine_tag(engine) {
+        let tag_url = format!("https://api.github.com/repos/{repo}/releases/tags/{tag}");
+        let tag_resp = client
+            .get(&tag_url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if tag_resp.status().is_success() {
+            let rel: serde_json::Value = tag_resp.json().await.map_err(|e| e.to_string())?;
+            if let Some(assets) = rel["assets"].as_array()
+                && let Some(found) = select_platform_asset(assets, engine, cfg!(windows))
+            {
+                return Ok(found.clone());
+            }
+        }
+    }
+
+    Err(format!(
+        "no prebuilt {engine} binary archive in GitHub releases for this OS (HTTP {status})"
+    ))
+}
+
+async fn download_file_resumable(url: &str, dest: &Path) -> Result<(), String> {
+    let dl_client = reqwest::Client::builder()
+        .user_agent(concat!("DictatorDesktop/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut last_err = String::new();
+    for attempt in 0..4u32 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(300 * (1u64 << (attempt - 1)))).await;
+        }
+        let existing_len = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+        let mut req = dl_client.get(url);
+        if existing_len > 0 {
+            req = req.header("Range", format!("bytes={existing_len}-"));
+        }
+        let mut resp = match req.send().await {
+            Ok(r) => r,
+            Err(err) => {
+                last_err = err.to_string();
+                continue;
+            }
+        };
+        let status = resp.status();
+        if status.as_u16() == 404 {
+            return Err("runtime archive URL returned HTTP 404".into());
+        }
+        if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && existing_len > 0 {
+            let _ = std::fs::remove_file(dest);
+            last_err = format!("server rejected byte range at {existing_len}; restarting");
+            continue;
+        }
+        let append = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_len > 0;
+        if !append && !status.is_success() {
+            last_err = format!("download returned HTTP {status}");
+            continue;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(append)
+            .truncate(!append)
+            .open(dest)
+            .map_err(|e| e.to_string())?;
+
+        let mut stream_err = None;
+        loop {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    if let Err(err) = file.write_all(&chunk) {
+                        return Err(err.to_string());
+                    }
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    stream_err = Some(err.to_string());
+                    break;
+                }
+            }
+        }
+        let _ = file.flush();
+        if let Some(err) = stream_err {
+            last_err = err;
+            continue;
+        }
+        return Ok(());
+    }
+    Err(if last_err.is_empty() {
+        "failed to download runtime archive after retries".into()
+    } else {
+        format!("download failed after retries: {last_err}")
+    })
 }
 
 async fn unpack_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), String> {
@@ -353,13 +468,157 @@ pub async fn invoke_mcp_tool(
     Ok(resp["result"].clone())
 }
 
+pub fn parse_mcp_sse_reply(
+    req_id: i64,
+    content_type: &str,
+    body: &str,
+) -> Result<serde_json::Value, String> {
+    if content_type.to_ascii_lowercase().contains("text/event-stream") {
+        let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
+        for block in normalized.split("\n\n") {
+            let mut data_lines = Vec::new();
+            for line in block.lines() {
+                if let Some(rest) = line.strip_prefix("data:") {
+                    data_lines.push(rest.strip_prefix(' ').unwrap_or(rest));
+                }
+            }
+            if data_lines.is_empty() {
+                continue;
+            }
+            let payload = data_lines.join("\n");
+            let trimmed = payload.trim();
+            if trimmed.is_empty() || trimmed == "[DONE]" {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
+                && val.get("id").and_then(|v| v.as_i64()) == Some(req_id)
+                && val.get("method").is_none()
+                && (val.get("result").is_some() || val.get("error").is_some())
+            {
+                if let Some(err) = val.get("error").filter(|v| !v.is_null()) {
+                    return Err(format!("mcp error: {err}"));
+                }
+                return Ok(val);
+            }
+        }
+        return Err("mcp sse stream did not yield matching response".into());
+    }
+
+    let val: serde_json::Value =
+        serde_json::from_str(body.trim()).map_err(|e| format!("invalid mcp json reply: {e}"))?;
+    if let Some(err) = val.get("error").filter(|v| !v.is_null()) {
+        return Err(format!("mcp error: {err}"));
+    }
+    Ok(val)
+}
+
+async fn send_http_mcp_jsonrpc(
+    srv: &CustomMcpServer,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let url = srv.url.trim();
+    if url.is_empty() {
+        return Err("mcp server requires local stdio command or url".into());
+    }
+    let allowed = is_local_ai_endpoint(url)
+        || (url.starts_with("https://") && validate_public_url(url).is_ok());
+    if !allowed {
+        return Err("mcp url must be localhost HTTP or public HTTPS".into());
+    }
+
+    let client = http_client()?;
+    let init = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": { "name": "dictator", "version": env!("CARGO_PKG_VERSION") }
+        }
+    });
+    let init_resp = client
+        .post(url)
+        .header("Accept", "application/json, text/event-stream")
+        .header("Content-Type", "application/json")
+        .json(&init)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let session_id = init_resp
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    let ready = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let mut ready_req = client
+        .post(url)
+        .header("Accept", "application/json, text/event-stream")
+        .header("Content-Type", "application/json")
+        .json(&ready);
+    if let Some(sid) = session_id.as_deref() {
+        ready_req = ready_req.header("mcp-session-id", sid);
+    }
+    let _ = ready_req.send().await;
+
+    let call = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": method,
+        "params": params
+    });
+    let mut call_req = client
+        .post(url)
+        .header("Accept", "application/json, text/event-stream")
+        .header("Content-Type", "application/json")
+        .json(&call);
+    if let Some(sid) = session_id.as_deref() {
+        call_req = call_req.header("mcp-session-id", sid);
+    }
+    let mut resp = call_req.send().await.map_err(|e| e.to_string())?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("mcp http returned HTTP {status}"));
+    }
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/json")
+        .to_string();
+
+    if content_type.to_ascii_lowercase().contains("text/event-stream") {
+        let mut buf = String::new();
+        let deadline = tokio::time::timeout(Duration::from_secs(20), async {
+            while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                let probe = format!("{buf}\n\n");
+                if let Ok(found) = parse_mcp_sse_reply(2, &content_type, &probe) {
+                    return Ok(found);
+                }
+            }
+            parse_mcp_sse_reply(2, &content_type, &buf)
+        })
+        .await;
+        return match deadline {
+            Ok(res) => res,
+            Err(_) => Err("mcp sse request timed out".into()),
+        };
+    }
+
+    let body = resp.text().await.map_err(|e| e.to_string())?;
+    parse_mcp_sse_reply(2, &content_type, &body)
+}
+
 async fn send_mcp_jsonrpc(
     srv: &CustomMcpServer,
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     if srv.command.is_empty() {
-        return Err("http mcp runtime call requires local stdio command".into());
+        return send_http_mcp_jsonrpc(srv, method, params).await;
     }
     let env_pairs: Vec<(String, String)> = srv
         .env

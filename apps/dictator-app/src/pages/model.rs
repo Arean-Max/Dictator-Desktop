@@ -41,6 +41,7 @@ fn provider_icon(id: &str) -> IconKind {
         "hf-local" => IconKind::HuggingFace,
         "anthropic" => IconKind::Claude,
         "openai" => IconKind::OpenAi,
+        "aimlapi" => IconKind::AimL,
         _ => IconKind::KeyChip,
     }
 }
@@ -48,7 +49,7 @@ fn provider_icon(id: &str) -> IconKind {
 fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     let lang = state.config.language;
     caption(ui, theme, tr(lang, "Аккаунты ИИ", "AI Accounts"));
-    let featured = ["ollama", "hf-local", "anthropic", "openai"];
+    let featured = ["ollama", "hf-local", "anthropic", "openai", "aimlapi"];
 
     card(ui, theme, |ui| {
         for id in &featured {
@@ -60,8 +61,8 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
 
         let add_sub = tr(
             lang,
-            "LM Studio, llama.cpp, Hugging Face Hub, OpenRouter, Custom API...",
-            "LM Studio, llama.cpp, Hugging Face Hub, OpenRouter, Custom API...",
+            "AI/ML API, LM Studio, llama.cpp, OpenRouter, xAI, Custom API...",
+            "AI/ML API, LM Studio, llama.cpp, OpenRouter, xAI, Custom API...",
         );
         if selectable_row(
             ui,
@@ -222,6 +223,54 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                         });
                     }
                 }
+            }
+            let cloud_with_keys: Vec<ModelProvider> = state
+                .providers
+                .iter()
+                .filter(|p| {
+                    !p.is_local
+                        && state
+                            .read_vault_secret(AppState::secret_name_for_provider(&p.id))
+                            .is_some()
+                })
+                .cloned()
+                .collect();
+            for acct in cloud_with_keys {
+                inset_divider(ui, theme, 36.0);
+                let is_active = state.config.provider == acct.id;
+                let sub = if is_active {
+                    tr(
+                        lang,
+                        "Активный аккаунт (сначала выберите другой провайдер для удаления ключа)",
+                        "Active provider (switch provider before disconnecting)",
+                    )
+                } else {
+                    tr(
+                        lang,
+                        "Сохранённый API-ключ в SecretVault",
+                        "Stored API key in SecretVault",
+                    )
+                };
+                setting_row(
+                    ui,
+                    theme,
+                    Some(provider_icon(&acct.id)),
+                    &acct.title,
+                    Some(sub),
+                    |ui| {
+                        if pill_button(
+                            ui,
+                            theme,
+                            tr(lang, "Отключить", "Remove Key"),
+                            true,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            state.remove_provider_key(&acct.id);
+                        }
+                    },
+                );
             }
         }
     });
@@ -481,7 +530,17 @@ fn draw_cloud_key_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 if has_key && pill_button(ui, theme, tr(lang, "Удалить", "Clear"), true, true).clicked() {
                     let guard = state.vault.read().unwrap_or_else(|e| e.into_inner());
                     if let Some(v) = guard.as_ref() {
-                        let _ = v.remove(key_name);
+                        match v.remove(key_name) {
+                            Ok(_) => {
+                                state.provider_probes.remove(&state.config.provider);
+                                state.notice = Some(format!("Cleared {key_name}"));
+                            }
+                            Err(err) => {
+                                state.error = Some(format!("Vault refused to clear {key_name}: {err}"));
+                            }
+                        }
+                    } else {
+                        state.error = Some("Unlock Vault before removing API keys".into());
                     }
                 }
             },
@@ -627,6 +686,54 @@ fn draw_hf_hub(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                         });
                     }
                 }
+            }
+            let cloud_with_keys: Vec<ModelProvider> = state
+                .providers
+                .iter()
+                .filter(|p| {
+                    !p.is_local
+                        && state
+                            .read_vault_secret(AppState::secret_name_for_provider(&p.id))
+                            .is_some()
+                })
+                .cloned()
+                .collect();
+            for acct in cloud_with_keys {
+                inset_divider(ui, theme, 36.0);
+                let is_active = state.config.provider == acct.id;
+                let sub = if is_active {
+                    tr(
+                        lang,
+                        "Активный аккаунт (сначала выберите другой провайдер для удаления ключа)",
+                        "Active provider (switch provider before disconnecting)",
+                    )
+                } else {
+                    tr(
+                        lang,
+                        "Сохранённый API-ключ в SecretVault",
+                        "Stored API key in SecretVault",
+                    )
+                };
+                setting_row(
+                    ui,
+                    theme,
+                    Some(provider_icon(&acct.id)),
+                    &acct.title,
+                    Some(sub),
+                    |ui| {
+                        if pill_button(
+                            ui,
+                            theme,
+                            tr(lang, "Отключить", "Remove Key"),
+                            true,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            state.remove_provider_key(&acct.id);
+                        }
+                    },
+                );
             }
         }
     });
