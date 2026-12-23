@@ -914,4 +914,70 @@ fn dec_upstream_updates_functional_accuracy() {
         dictator_core::UiLanguage::En,
     );
     assert!(hits.contains(&"Connect AI/ML API"));
+
+    state.config.provider = "lmstudio".into();
+    let stale_rev = state.model_probe_rev;
+    state.model_probe_rev = state.model_probe_rev.saturating_add(1);
+    let cur_rev = state.model_probe_rev;
+    state.provider_probe_revs.insert("lmstudio".into(), cur_rev);
+    state
+        .tx
+        .send(AppEvent::ProviderProbed {
+            provider_id: "lmstudio".into(),
+            base_url: "http://127.0.0.1:1234/v1".into(),
+            revision: stale_rev,
+            status: dictator_models::HealthStatus::Ok,
+            models: vec!["stale-model".into()],
+            detected_context: None,
+        })
+        .unwrap();
+    state
+        .tx
+        .send(AppEvent::ProviderProbed {
+            provider_id: "lmstudio".into(),
+            base_url: "http://127.0.0.1:1234/v1".into(),
+            revision: cur_rev,
+            status: dictator_models::HealthStatus::Ok,
+            models: vec!["live-model".into()],
+            detected_context: None,
+        })
+        .unwrap();
+    state
+        .tx
+        .send(AppEvent::ProviderProbed {
+            provider_id: "lmstudio".into(),
+            base_url: "http://127.0.0.1:1234/v1".into(),
+            revision: cur_rev,
+            status: dictator_models::HealthStatus::Timeout,
+            models: Vec::new(),
+            detected_context: None,
+        })
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    state.tick();
+    assert_eq!(
+        state.provider_probes.get("lmstudio").map(|v| (&v.0, &v.1)),
+        Some((&dictator_models::HealthStatus::Ok, &vec!["live-model".to_string()]))
+    );
+
+    let gen_before = state.chat_generation;
+    state.reset_chat_session();
+    assert!(state.chat_generation > gen_before);
+    state
+        .tx
+        .send(AppEvent::ChatTurnDone {
+            generation: gen_before,
+            result: Ok(AgentTurnOutcome::Completed {
+                reply: "stale reply".into(),
+                attachments: Vec::new(),
+            }),
+        })
+        .unwrap();
+    state.tick();
+    assert!(state.chat_messages.is_empty());
+
+    state.switch_phone_provider(dictator_core::PhoneCallProviderId::Speko);
+    assert_eq!(state.config.phone_provider, dictator_core::PhoneCallProviderId::Speko);
+    state.set_agent_backend(dictator_core::AgentBackend::Remote);
+    assert!(state.config.is_remote_backend());
 }

@@ -146,9 +146,11 @@ fn draw_saved_tab(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             }
             if let Some(id) = to_forget {
                 if let Some(store) = &state.memory_store {
-                    let _ = store.forget_memory(id);
+                    match store.forget_memory_checked(id) {
+                        Ok(_) => state.reload_memories(),
+                        Err(err) => state.error = Some(err.to_string()),
+                    }
                 }
-                state.reload_memories();
             }
         });
     }
@@ -195,10 +197,16 @@ fn draw_saved_tab(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 let content = state.memory_input.trim().to_string();
                 let kind = state.memory_kind;
                 if let Some(store) = &state.memory_store {
-                    let _ = store.add_memory(kind, &content, "manual");
+                    match store.add_memory(kind, &content, "manual") {
+                        Ok(_) => {
+                            state.memory_input.clear();
+                            state.reload_memories();
+                        }
+                        Err(err) => {
+                            state.error = Some(err.to_string());
+                        }
+                    }
                 }
-                state.memory_input.clear();
-                state.reload_memories();
             }
         });
     });

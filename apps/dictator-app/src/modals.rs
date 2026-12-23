@@ -319,11 +319,18 @@ fn draw_confirm_reset_memory(ui: &mut Ui, theme: MonoTheme, state: &mut AppState
     ui.add_space(14.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if pill_button(ui, theme, tr(lang, "Сбросить", "Reset"), true, true).clicked() {
+            let now = AppState::now_secs();
             if let Some(store) = &state.memory_store {
-                let _ = store.clear_memories();
+                if let Err(err) = store.clear_memories() {
+                    state.error = Some(err.to_string());
+                    return;
+                }
+                let _ = store.clear_activity();
             }
-            state.chat_messages.clear();
+            state.usage.clear_at(now);
+            state.reset_chat_session();
             state.reload_memories();
+            state.reload_activities();
             state.notice = Some(tr(lang, "Память агента очищена", "Agent memory cleared").into());
             state.active_modal = None;
         }

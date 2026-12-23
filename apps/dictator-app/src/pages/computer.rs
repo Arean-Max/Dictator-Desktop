@@ -313,11 +313,12 @@ fn draw_remote_backend_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState)
             )),
             |ui| {
                 if choice_tabs(ui, theme, &[tr(lang, "Локальный", "Local"), "Remote SSH"], &mut be_idx) {
-                    state.config.backend = if be_idx == 1 {
+                    let next = if be_idx == 1 {
                         AgentBackend::Remote
                     } else {
                         AgentBackend::Local
                     };
+                    state.set_agent_backend(next);
                 }
             },
         );

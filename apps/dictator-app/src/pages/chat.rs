@@ -124,8 +124,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 state.send_chat_message();
             }
             if !state.chat_messages.is_empty() && pill_button(ui, theme, tr(lang, "Очистить", "Clear"), true, !state.chat_busy).clicked() {
-                state.chat_messages.clear();
-                state.chat_error = None;
+                state.reset_chat_session();
             }
         });
     });

@@ -80,6 +80,7 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             inset_divider(ui, theme, 36.0);
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(36.0);
+                let mut picked_provider: Option<(String, bool)> = None;
                 for p in &state.providers {
                     let selected = p.id == state.config.provider;
                     let clicked = if selected {
@@ -88,12 +89,19 @@ fn draw_accounts_card(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                         pill_button(ui, theme, &p.title, false, true).clicked()
                     };
                     if clicked {
-                        state.config.provider = p.id.clone();
-                        if !p.is_custom {
-                            state.config.custom_base_url.clear();
-                        }
-                        state.probe_provider(&p.id);
+                        picked_provider = Some((p.id.clone(), p.is_custom));
                     }
+                }
+                if let Some((pid, is_custom)) = picked_provider {
+                    if state.config.provider != pid {
+                        state.chat_pending_queue.clear();
+                        state.chat_generation = state.chat_generation.saturating_add(1);
+                    }
+                    state.config.provider = pid.clone();
+                    if !is_custom {
+                        state.config.custom_base_url.clear();
+                    }
+                    state.probe_provider(&pid);
                 }
             });
 
@@ -304,12 +312,13 @@ fn provider_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, p: &ModelPr
         if !p.is_local && !has_key {
             base.to_string()
         } else {
-            match probe {
-                Some(HealthStatus::Ok) => format!("{base} · Online"),
-                Some(HealthStatus::NoModelsLoaded) => format!("{base} · No models loaded"),
-                Some(HealthStatus::Rejected(_)) => format!("{base} · Rejected"),
-                _ => base.to_string(),
-            }
+                match probe {
+                    Some(HealthStatus::Ok) => format!("{base} · Online"),
+                    Some(HealthStatus::NoModelsLoaded) => format!("{base} · No models loaded"),
+                    Some(HealthStatus::Timeout) => format!("{base} · Timed out"),
+                    Some(HealthStatus::Rejected(_)) => format!("{base} · Rejected"),
+                    _ => base.to_string(),
+                }
         }
     } else if p.is_local {
         tr(lang, "Локально · API-ключ не нужен", "Local runtime · Zero cloud uploads").to_string()
@@ -320,6 +329,10 @@ fn provider_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, p: &ModelPr
     };
 
     if selectable_row(ui, theme, Some(provider_icon(&p.id)), &p.title, Some(&sub), active, false) {
+        if state.config.provider != p.id {
+            state.chat_pending_queue.clear();
+            state.chat_generation = state.chat_generation.saturating_add(1);
+        }
         state.config.provider = p.id.clone();
         if p.is_custom {
             state.model_show_add = true;

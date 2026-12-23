@@ -464,7 +464,14 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
     ui.add_space(10.0);
     caption(ui, theme, tr(lang, "Словарь и история", "Vocabulary & History"));
     card(ui, theme, |ui| {
-        let vocab_sub = if state.dictation_vocab.rejected.is_empty() {
+        let vocab_sub = if state.dictation_vocab_save_failed {
+            tr(
+                lang,
+                "Ошибка сохранения словаря на диск: ваши правки сохранены в редакторе, нажмите Сохранить для повтора",
+                "Could not save vocabulary to disk: your edits remain intact, click Save to retry",
+            )
+            .to_string()
+        } else if state.dictation_vocab.rejected.is_empty() {
             format!(
                 "{} · {} -> {}",
                 tr(lang, "Термины и автозамены для Whisper и ИИ-обработки", "Whole-word replacements and glossary hints"),
@@ -479,6 +486,11 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
                 tr(lang, "шт.", "items"),
             )
         };
+        let vocab_btn = if state.dictation_vocab_save_failed {
+            tr(lang, "Повторить", "Retry")
+        } else {
+            tr(lang, "Сохранить", "Save")
+        };
         setting_row(
             ui,
             theme,
@@ -486,7 +498,7 @@ pub fn draw(ui: &mut Ui, theme: MonoTheme, state: &mut AppState) {
             tr(lang, "Пользовательский словарь", "Custom Vocabulary"),
             Some(&vocab_sub),
             |ui| {
-                if primary_pill_button(ui, theme, tr(lang, "Сохранить", "Save"), true).clicked() {
+                if primary_pill_button(ui, theme, vocab_btn, true).clicked() {
                     state.save_dictation_vocabulary();
                 }
             },

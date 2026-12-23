@@ -699,6 +699,10 @@ fn draw_feature_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, spec: &
                     tr(lang, "Подключить", "Connect")
                 };
                 if primary_pill_button(ui, theme, lbl, !active).clicked() {
+                    if state.config.provider != pid {
+                        state.chat_pending_queue.clear();
+                        state.chat_generation = state.chat_generation.saturating_add(1);
+                    }
                     state.config.provider = pid.into();
                     if pid == "custom" {
                         state.model_show_add = true;
@@ -829,11 +833,12 @@ fn draw_feature_row(ui: &mut Ui, theme: MonoTheme, state: &mut AppState, spec: &
             FeatureKind::ToggleRemoteBackend => {
                 let mut idx = usize::from(state.config.is_remote_backend());
                 if choice_tabs(ui, theme, &[tr(lang, "Локальный", "Local"), "Remote SSH"], &mut idx) {
-                    state.config.backend = if idx == 1 {
+                    let next = if idx == 1 {
                         AgentBackend::Remote
                     } else {
                         AgentBackend::Local
                     };
+                    state.set_agent_backend(next);
                 }
             }
             FeatureKind::InstallDeepMemory => {
