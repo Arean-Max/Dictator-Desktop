@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.3 - 2026-12-23
+
+### Upstream Sync (TelegramMessenger/Dictator Dec 18 - Dec 22)
+- **Model Health, Picker Revisions & Account Forms**: Added `HealthStatus::Timeout` and `ProbeHealthTracker` so a single slow local-model probe retains previous online state and marks `NotRunning` only on refused connections or two consecutive timeouts (`d5e0853`). Added revision gating across `probe_provider` / `AppEvent::ProviderProbed` (`#599`) and preserved open account forms across background saves (`#589`).
+- **Whisper Timeouts, Digit Guard & Vocabulary Resilience**: Scaled `whisper-cli` wall-clock timeout multipliers across live dictation and Telegram voice messages (`180s..540s` for larger Whisper models, `#577`), added `accept_cleanup_digit_guard` reverting AI cleanup hallucinations when numeric digit groups change (`#585`), optimized `DictationVocabulary::compile` with indexed token buckets (`#574`), and preserved unsaved vocabulary edits with retry UI when disk saves fail (`#575`).
+- **Agent Chat, Media Filtering, Memory & Usage Integrity**: Stripped `MEDIA:` file delivery instructions from chat and Telegram replies via `strip_media_lines` (`#606`), discarded queued updates and cross-backend confirmations across resets and `Remote SSH` / provider switches via `chat_generation` (`#609`, `#598`), applied `Phone Calls` provider changes only after config persistence (`#595`), enforced 500-item capacity and checked deletions in `MemoryStore` (`#578`, `#582`), added `write_unique_file` for colliding attachment filenames (`#583`), and added post-clear watermarks plus 60s activity/usage deduplication (`#571`, `#588`).
+
 ## v0.2.2 - 2026-12-17
 
 ### Upstream Sync (TelegramMessenger/Dictator Dec 10 - Dec 17)

@@ -832,7 +832,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "dictator-app"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dictator-core",
  "dictator-dictation",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-cli"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dictator-core",
  "dictator-ipc",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "directories",
  "serde",
@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-dictation"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dictator-core",
  "libloading 0.9.1",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-guard"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dictator-core",
  "serde",
@@ -901,7 +901,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-ipc"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dictator-core",
  "serde",
@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-models"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dictator-core",
  "dictator-guard",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-proxy"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dictator-core",
  "dictator-models",
@@ -941,7 +941,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-sandbox"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dictator-core",
  "dictator-guard",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-telegram"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dictator-core",
  "dictator-guard",
@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "dictator-vault"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "argon2",
  "chacha20poly1305",
