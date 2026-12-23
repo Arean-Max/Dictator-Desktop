@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use dictator_guard::sanitize::{resolve_under, sanitize_filename};
+use dictator_guard::sanitize::{
+    resolve_under, sanitize_filename, strip_media_lines, write_unique_file,
+};
 use dictator_guard::ssrf::{is_local_ai_endpoint, validate_public_url};
 use dictator_guard::{ActionRule, InjectionGuard, RememberedAnswers, TelegramPolicy};
 
@@ -28,4 +30,21 @@ fn guard_blocks_spoofing_ssrf_and_exfiltration() {
     assert!(guard.requires_egress_approval("s1", "evil.example"));
     guard.grant_host("s1", "api.github.com");
     assert!(!guard.requires_egress_approval("s1", "api.github.com"));
+
+    let msg = "Here is the report\nMEDIA: /tmp/out/report.pdf\n  `MEDIA: ~/notes/todo.txt`\nDone.";
+    let (clean, paths) = strip_media_lines(msg);
+    assert_eq!(clean, "Here is the report\nDone.");
+    assert_eq!(paths, vec!["/tmp/out/report.pdf", "~/notes/todo.txt"]);
+
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("dictator-guard-uniq-{ts}"));
+    let p1 = write_unique_file(&dir, "photo.png", b"first").unwrap();
+    let p2 = write_unique_file(&dir, "photo.png", b"second").unwrap();
+    assert_ne!(p1, p2);
+    assert_eq!(std::fs::read(&p1).unwrap(), b"first");
+    assert_eq!(std::fs::read(&p2).unwrap(), b"second");
+    let _ = std::fs::remove_dir_all(&dir);
 }

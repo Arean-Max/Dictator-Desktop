@@ -20,6 +20,12 @@ fn config_roundtrip_and_usage_quota() {
     assert!(counter.record_or_reject(2));
     assert!(counter.record_or_reject(2));
     assert!(!counter.record_or_reject(2));
+    assert!(counter.record_activity_event("telegram", "dm\nping", 1_000));
+    assert!(!counter.record_activity_event("telegram", "dm ping", 1_030));
+    counter.clear_at(2_000);
+    assert_eq!(counter.used_today(), 0);
+    assert!(!counter.record_activity_event("telegram", "delayed", 1_999));
+    assert!(counter.record_activity_event("telegram", "fresh", 2_005));
     let journal = Journal::new(Some(paths.journal_file()));
     journal.set_redactor(Arc::new(|s| s.replace("secret_123", "[secret]")));
     journal.log("llm", "key=secret_123");

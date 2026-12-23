@@ -1,37 +1,99 @@
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const REPEAT_WINDOW_SECS: u64 = 60;
+
+struct UsageState {
+    day: u64,
+    count: u32,
+    accept_from_secs: u64,
+    recent_events: VecDeque<(u64, String, String)>,
+}
+
 pub struct UsageCounter {
-    inner: Mutex<(u64, u32)>,
+    inner: Mutex<UsageState>,
 }
 
 impl UsageCounter {
     pub const UNLIMITED: u32 = 0;
 
     pub fn new() -> Self {
-        Self { inner: Mutex::new((current_day(), 0)) }
+        Self {
+            inner: Mutex::new(UsageState {
+                day: current_day(),
+                count: 0,
+                accept_from_secs: 0,
+                recent_events: VecDeque::new(),
+            }),
+        }
     }
 
     pub fn record_or_reject(&self, limit: u32) -> bool {
         let day = current_day();
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.0 != day {
-            *guard = (day, 0);
+        if guard.day != day {
+            guard.day = day;
+            guard.count = 0;
         }
-        if limit != Self::UNLIMITED && guard.1 >= limit {
+        if limit != Self::UNLIMITED && guard.count >= limit {
             return false;
         }
-        guard.1 += 1;
+        guard.count += 1;
         true
     }
 
     pub fn used_today(&self) -> u32 {
         let day = current_day();
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.0 != day {
-            *guard = (day, 0);
+        if guard.day != day {
+            guard.day = day;
+            guard.count = 0;
         }
-        guard.1
+        guard.count
+    }
+
+    pub fn clear_at(&self, now_secs: u64) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.day = now_secs / 86_400;
+        guard.count = 0;
+        guard.accept_from_secs = now_secs.saturating_add(1);
+        guard.recent_events.clear();
+    }
+
+    pub fn accept_from_secs(&self) -> u64 {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .accept_from_secs
+    }
+
+    pub fn record_activity_event(&self, kind: &str, name: &str, timestamp_secs: u64) -> bool {
+        let clean_name = name.trim().replace('\n', " ");
+        if clean_name.is_empty() {
+            return false;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if timestamp_secs < guard.accept_from_secs {
+            return false;
+        }
+        while let Some((ts, _, _)) = guard.recent_events.front() {
+            if timestamp_secs.saturating_sub(*ts) >= REPEAT_WINDOW_SECS {
+                guard.recent_events.pop_front();
+            } else {
+                break;
+            }
+        }
+        let dup = guard.recent_events.iter().rev().any(|(ts, k, n)| {
+            ts.abs_diff(timestamp_secs) < REPEAT_WINDOW_SECS && k == kind && n == &clean_name
+        });
+        if dup {
+            return false;
+        }
+        guard
+            .recent_events
+            .push_back((timestamp_secs, kind.to_string(), clean_name));
+        true
     }
 }
 
