@@ -2,9 +2,10 @@ use std::f32::consts::TAU;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dictator_dictation::{
-    curated_whisper_languages, curated_whisper_models, encode_wav_pcm16, load_vocabulary_file,
-    normalize_whisper_lang_code, save_vocabulary_file, synthesize_tone_wav,
-    transcribe_local_whisper_with_hints, voiced_seconds, window_rms_dbfs, DictationHistory,
+    accept_cleanup_digit_guard, curated_whisper_languages, curated_whisper_models,
+    dictation_timeout_secs, encode_wav_pcm16, load_vocabulary_file, normalize_whisper_lang_code,
+    save_vocabulary_file, synthesize_tone_wav, transcribe_local_whisper_with_hints,
+    voice_message_timeout_secs, voiced_seconds, window_rms_dbfs, DictationHistory,
     DictationTone, DictationVocabulary, DotScopeSimulation, DotScopeStage, DotScopeTuning,
     MAX_WHISPER_WAV_BYTES, SAMPLE_RATE,
 };
@@ -92,4 +93,18 @@ fn vocabulary_history_shortlist_and_wav_limit() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("too long"));
+
+    assert_eq!(voice_message_timeout_secs("ggml-tiny.bin"), 180);
+    assert_eq!(voice_message_timeout_secs("ggml-small.bin"), 360);
+    assert_eq!(voice_message_timeout_secs("ggml-large-v3.bin"), 540);
+    assert!(dictation_timeout_secs(16_000, "ggml-large-v3.bin") >= 120);
+
+    assert_eq!(
+        accept_cleanup_digit_guard("Call 415 555 0199 now", "Call 415 555 0100 now."),
+        "Call 415 555 0199 now"
+    );
+    assert_eq!(
+        accept_cleanup_digit_guard("Call 415 555 0199 now", "Call 415-555-0199 now."),
+        "Call 415-555-0199 now."
+    );
 }

@@ -12,13 +12,15 @@ pub use audio::{
 pub use capture::{list_input_devices, AudioCapture};
 pub use dot_scope::{DotScopePose, DotScopeSimulation, DotScopeStage, DotScopeTuning};
 pub use history::{
-    curated_whisper_languages, curated_whisper_models, normalize_whisper_lang_code,
+    curated_whisper_languages, curated_whisper_models, dictation_timeout_secs,
+    normalize_whisper_lang_code, voice_message_timeout_secs, whisper_timeout_multiplier,
     DictationHistory, DictationHistoryEntry, WhisperLanguageOption, WhisperModelPreset,
 };
 pub use transcribe::{
     transcribe_local_whisper, transcribe_local_whisper_with_bin, transcribe_local_whisper_with_hints,
+    transcribe_local_whisper_with_timeout, transcribe_voice_message_with_bin,
 };
 pub use vocabulary::{
-    load_vocabulary_file, save_vocabulary_file, DictationTerm, DictationVocabulary,
-    RejectedVocabLine, VocabRejection,
+    accept_cleanup_digit_guard, load_vocabulary_file, save_vocabulary_file, DictationTerm,
+    DictationVocabulary, RejectedVocabLine, VocabRejection,
 };

@@ -1,11 +1,14 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dictator_core::CoreError;
 
 use crate::audio::{encode_wav_pcm16, voiced_seconds, wav_byte_count, MAX_WHISPER_WAV_BYTES};
-use crate::history::normalize_whisper_lang_code;
+use crate::history::{
+    dictation_timeout_secs, normalize_whisper_lang_code, voice_message_timeout_secs,
+};
 
 struct TempFileGuard(PathBuf);
 
@@ -39,6 +42,45 @@ pub fn transcribe_local_whisper_with_hints(
     shortlist: &[String],
     hints: &[String],
     binary: Option<&Path>,
+) -> Result<String, CoreError> {
+    let timeout_secs = dictation_timeout_secs(samples.len(), &model_path.to_string_lossy());
+    transcribe_local_whisper_with_timeout(
+        samples,
+        model_path,
+        language,
+        shortlist,
+        hints,
+        binary,
+        timeout_secs,
+    )
+}
+
+pub fn transcribe_voice_message_with_bin(
+    samples: &[f32],
+    model_path: &Path,
+    language: &str,
+    binary: Option<&Path>,
+) -> Result<String, CoreError> {
+    let timeout_secs = voice_message_timeout_secs(&model_path.to_string_lossy());
+    transcribe_local_whisper_with_timeout(
+        samples,
+        model_path,
+        language,
+        &[],
+        &[],
+        binary,
+        timeout_secs,
+    )
+}
+
+pub fn transcribe_local_whisper_with_timeout(
+    samples: &[f32],
+    model_path: &Path,
+    language: &str,
+    shortlist: &[String],
+    hints: &[String],
+    binary: Option<&Path>,
+    timeout_secs: u64,
 ) -> Result<String, CoreError> {
     if voiced_seconds(samples) < 0.15 {
         return Ok(String::new());
@@ -101,11 +143,55 @@ pub fn transcribe_local_whisper_with_hints(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output().map_err(|e| CoreError::Io(e.to_string()))?;
-    if !out.status.success() {
-        return Err(CoreError::Io(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| CoreError::Io(e.to_string()))?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(5));
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
+                    return Err(CoreError::Io(format!(
+                        "whisper transcription timed out after {timeout_secs}s"
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CoreError::Io(err.to_string()));
+            }
+        }
+    };
+    let stdout_bytes = out_handle.join().unwrap_or_default();
+    let stderr_bytes = err_handle.join().unwrap_or_default();
+    if !status.success() {
+        return Err(CoreError::Io(
+            String::from_utf8_lossy(&stderr_bytes).trim().to_string(),
+        ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&stdout_bytes).trim().to_string())
 }
 
 fn find_whisper_binary() -> Option<PathBuf> {

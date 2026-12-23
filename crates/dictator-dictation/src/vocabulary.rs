@@ -54,6 +54,80 @@ struct VocabPair {
     written_words: Vec<String>,
 }
 
+struct WordTokenIndex {
+    buckets: BTreeMap<String, Vec<usize>>,
+    items: Vec<Vec<String>>,
+}
+
+impl WordTokenIndex {
+    fn new() -> Self {
+        Self {
+            buckets: BTreeMap::new(),
+            items: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, words: Vec<String>) {
+        let id = self.items.len();
+        for w in &words {
+            self.buckets.entry(w.clone()).or_default().push(id);
+        }
+        self.items.push(words);
+    }
+
+    fn matches_any<F>(&self, words: &[String], mut pred: F) -> bool
+    where
+        F: FnMut(usize, &[String]) -> bool,
+    {
+        if self.items.is_empty() || words.is_empty() {
+            return false;
+        }
+        let mut visited = vec![false; self.items.len()];
+        for w in words {
+            if let Some(ids) = self.buckets.get(w) {
+                for &id in ids {
+                    if !visited[id] {
+                        visited[id] = true;
+                        if pred(id, &self.items[id]) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+pub fn accept_cleanup_digit_guard(original: &str, cleaned: &str) -> String {
+    let before = extract_digit_groups(original);
+    if before.is_empty() {
+        return cleaned.to_string();
+    }
+    let after = extract_digit_groups(cleaned);
+    if after.is_empty() || before == after {
+        cleaned.to_string()
+    } else {
+        original.to_string()
+    }
+}
+
+fn extract_digit_groups(text: &str) -> Vec<String> {
+    let mut groups = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        if ch.is_numeric() {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            groups.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        groups.push(cur);
+    }
+    groups
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DictationVocabulary {
     pub terms: Vec<String>,
@@ -233,12 +307,18 @@ impl DictationVocabulary {
             }
         }
 
+        let mut written_index = WordTokenIndex::new();
+        for p in &no_chains {
+            written_index.insert(p.written_words.clone());
+        }
         let mut no_nested = Vec::new();
         for (idx, p) in no_chains.iter().enumerate() {
-            let nested = no_chains.iter().enumerate().any(|(other_idx, other)| {
+            let mut query = p.heard_words.clone();
+            query.extend(p.written_words.iter().cloned());
+            let nested = written_index.matches_any(&query, |other_idx, other_written| {
                 other_idx != idx
-                    && other.written_key != other.heard_key
-                    && contains_word_slice(&other.written_words, &p.heard_words)
+                    && no_chains[other_idx].written_key != no_chains[other_idx].heard_key
+                    && contains_word_slice(other_written, &p.heard_words)
             });
             if nested {
                 rejected.push(RejectedVocabLine {
@@ -251,15 +331,17 @@ impl DictationVocabulary {
         }
 
         let mut accepted_pairs: Vec<VocabPair> = Vec::new();
+        let mut accepted_heard_index = WordTokenIndex::new();
+        let mut accepted_phrase_index = WordTokenIndex::new();
         let mut spellings: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for p in no_nested {
             let self_overlap = has_self_overlap(&p.heard_words);
             let multi_spelling = spellings
                 .get(&p.written_key)
                 .is_some_and(|set| set.iter().any(|s| s != &p.written));
-            let overlaps_prev = accepted_pairs
-                .iter()
-                .any(|prev| phrases_overlap(&p.heard_words, &prev.heard_words));
+            let overlaps_prev = accepted_heard_index.matches_any(&p.heard_words, |_, prev_heard| {
+                phrases_overlap(&p.heard_words, prev_heard)
+            });
             if self_overlap || overlaps_prev {
                 rejected.push(RejectedVocabLine {
                     line: p.heard,
@@ -278,15 +360,17 @@ impl DictationVocabulary {
                 .entry(p.written_key.clone())
                 .or_default()
                 .insert(p.written.clone());
+            accepted_heard_index.insert(p.heard_words.clone());
+            accepted_phrase_index.insert(p.heard_words.clone());
+            accepted_phrase_index.insert(p.written_words.clone());
             accepted_pairs.push(p);
         }
 
         let mut kept_terms = Vec::new();
         for t in terms {
             let words = key_words(&t);
-            let conflicts = accepted_pairs
-                .iter()
-                .any(|p| phrases_overlap(&words, &p.heard_words) || phrases_overlap(&words, &p.written_words));
+            let conflicts = accepted_phrase_index
+                .matches_any(&words, |_, other| phrases_overlap(&words, other));
             if conflicts {
                 rejected.push(RejectedVocabLine {
                     line: t,

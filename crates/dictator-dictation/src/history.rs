@@ -156,3 +156,26 @@ pub fn normalize_whisper_lang_code(raw: &str) -> String {
         _ => "auto".into(),
     }
 }
+
+pub fn whisper_timeout_multiplier(model_name_or_path: &str) -> u64 {
+    let lower = model_name_or_path.to_ascii_lowercase();
+    if lower.contains("large-v3-turbo") || lower.contains("turbo") || lower.contains("medium") {
+        3
+    } else if lower.contains("large") {
+        4
+    } else if lower.contains("small") {
+        2
+    } else {
+        1
+    }
+}
+
+pub fn voice_message_timeout_secs(model_name_or_path: &str) -> u64 {
+    (180 * whisper_timeout_multiplier(model_name_or_path)).min(540)
+}
+
+pub fn dictation_timeout_secs(samples: usize, model_name_or_path: &str) -> u64 {
+    let base = (0.5 * (samples as f64) / 16_000.0).max(30.0);
+    let mult = whisper_timeout_multiplier(model_name_or_path) as f64;
+    (base * mult).ceil() as u64
+}
