@@ -12,4 +12,6 @@ pub use phone::{
 };
 pub use provider::ModelProvider;
 pub use registry::{scan_local_models, LocalModelFile};
-pub use runtime::{probe_provider_models, HealthStatus, LocalLlamaServer, ModelProbeResult};
+pub use runtime::{
+    probe_provider_models, HealthStatus, LocalLlamaServer, ModelProbeResult, ProbeHealthTracker,
+};

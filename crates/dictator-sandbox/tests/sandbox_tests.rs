@@ -36,6 +36,17 @@ fn sqlite_memory_activity_and_host_guards() {
     assert_eq!(rust_hits.len(), 1);
     assert!(rust_hits[0].content.contains("Rust"));
 
+    assert!(!store.forget_memory_checked(999_999).unwrap());
+    let fact_id = rust_hits[0].id;
+    assert!(store.forget_memory_checked(fact_id).unwrap());
+
+    store.log_activity_at("telegram", "error", "timed out", 1000, 0).unwrap();
+    store.log_activity_at("telegram", "error", "timed out", 1025, 0).unwrap();
+    store.log_activity_at("telegram", "error", "delayed", 1900, 2000).unwrap();
+    let recent = store.recent_activity(10).unwrap();
+    assert_eq!(recent.iter().filter(|a| a.detail == "timed out").count(), 1);
+    assert_eq!(recent.iter().filter(|a| a.detail == "delayed").count(), 0);
+
     assert!(open_https_url("http://example.com").is_err());
     assert!(open_https_url("https://169.254.169.254/").is_err());
     assert!(list_workspace_dir(&dir, "../etc").is_err());

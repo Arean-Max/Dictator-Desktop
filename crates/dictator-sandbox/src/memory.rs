@@ -104,7 +104,24 @@ impl MemoryStore {
         Ok(Self { conn })
     }
 
+pub const MAX_MEMORY_ITEMS: usize = 500;
+
     pub fn add_memory(&self, kind: MemoryKind, content: &str, source: &str) -> Result<i64, CoreError> {
+        if kind != MemoryKind::Profile {
+            let count: i64 = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM memories WHERE kind != 'profile'",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| CoreError::Io(e.to_string()))?;
+            if count >= Self::MAX_MEMORY_ITEMS as i64 {
+                return Err(CoreError::Config(
+                    "Memory is full. Forget an item and try again.".into(),
+                ));
+            }
+        }
         let now = epoch_secs();
         self.conn
             .execute(
@@ -135,10 +152,16 @@ impl MemoryStore {
     }
 
     pub fn forget_memory(&self, id: i64) -> Result<(), CoreError> {
-        self.conn
+        let _ = self.forget_memory_checked(id)?;
+        Ok(())
+    }
+
+    pub fn forget_memory_checked(&self, id: i64) -> Result<bool, CoreError> {
+        let rows = self
+            .conn
             .execute("DELETE FROM memories WHERE id = ?1", params![id])
             .map_err(|e| CoreError::Io(e.to_string()))?;
-        Ok(())
+        Ok(rows > 0)
     }
 
     pub fn clear_memories(&self) -> Result<(), CoreError> {
@@ -175,10 +198,36 @@ impl MemoryStore {
     }
 
     pub fn log_activity(&self, action: &str, outcome: &str, detail: &str) -> Result<(), CoreError> {
+        self.log_activity_at(action, outcome, detail, epoch_secs(), 0)
+    }
+
+    pub fn log_activity_at(
+        &self,
+        action: &str,
+        outcome: &str,
+        detail: &str,
+        timestamp_secs: i64,
+        accept_from_secs: i64,
+    ) -> Result<(), CoreError> {
+        if timestamp_secs < accept_from_secs {
+            return Ok(());
+        }
+        let min_ts = timestamp_secs.saturating_sub(59);
+        let dup: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM activity WHERE action = ?1 AND outcome = ?2 AND detail = ?3 AND created_at >= ?4",
+                params![action, outcome, detail, min_ts],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if dup > 0 {
+            return Ok(());
+        }
         self.conn
             .execute(
                 "INSERT INTO activity (action, outcome, detail, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params![action, outcome, detail, epoch_secs()],
+                params![action, outcome, detail, timestamp_secs],
             )
             .map_err(|e| CoreError::Io(e.to_string()))?;
         Ok(())

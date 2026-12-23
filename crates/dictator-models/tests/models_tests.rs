@@ -5,7 +5,8 @@ use dictator_models::{
     curated_presets, estimate_ram_mb, get_phone_call_state_with_base, online_mcp_apps,
     probe_provider_models, scan_local_models, start_phone_call_with_base,
     stop_phone_call_with_base, validate_phone_key_with_base, validate_repo_id, BlandProvider,
-    HealthStatus, ModelProvider, PhoneCallRequest, PhoneCallsLedger, SpekoProvider,
+    HealthStatus, ModelProvider, PhoneCallRequest, PhoneCallsLedger, ProbeHealthTracker,
+    SpekoProvider,
 };
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -208,4 +209,15 @@ async fn aimlapi_chat_filter_one_token_probe_and_mcp_app() {
     assert_eq!(good.status, HealthStatus::Ok);
     assert_eq!(good.models, vec!["anthropic/claude-sonnet-5.5"]);
     assert_eq!(good.detected_context_window, Some(128000));
+
+    let mut tracker = ProbeHealthTracker::default();
+    let (s1, m1) = tracker.record("lm|http://127.0.0.1:1234", HealthStatus::Ok, vec!["qwen".into()]);
+    assert_eq!(s1, HealthStatus::Ok);
+    assert_eq!(m1, vec!["qwen"]);
+    let (s2, m2) = tracker.record("lm|http://127.0.0.1:1234", HealthStatus::Timeout, Vec::new());
+    assert_eq!(s2, HealthStatus::Ok);
+    assert_eq!(m2, vec!["qwen"]);
+    let (s3, m3) = tracker.record("lm|http://127.0.0.1:1234", HealthStatus::Timeout, Vec::new());
+    assert_eq!(s3, HealthStatus::NotRunning);
+    assert!(m3.is_empty());
 }

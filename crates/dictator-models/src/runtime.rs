@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -11,8 +12,49 @@ use crate::provider::ModelProvider;
 pub enum HealthStatus {
     Ok,
     NotRunning,
+    Timeout,
     NoModelsLoaded,
     Rejected(u16),
+}
+
+#[derive(Debug, Default)]
+pub struct ProbeHealthTracker {
+    last_ok: BTreeMap<String, (HealthStatus, Vec<String>)>,
+    missed_once: BTreeSet<String>,
+}
+
+impl ProbeHealthTracker {
+    pub fn record(
+        &mut self,
+        key: &str,
+        status: HealthStatus,
+        models: Vec<String>,
+    ) -> (HealthStatus, Vec<String>) {
+        match status {
+            HealthStatus::Timeout => {
+                if self.missed_once.insert(key.to_string()) {
+                    if let Some((prev_status, prev_models)) = self.last_ok.get(key) {
+                        return (prev_status.clone(), prev_models.clone());
+                    }
+                } else {
+                    self.missed_once.remove(key);
+                    self.last_ok.remove(key);
+                }
+                (HealthStatus::NotRunning, Vec::new())
+            }
+            HealthStatus::Ok => {
+                self.missed_once.remove(key);
+                self.last_ok
+                    .insert(key.to_string(), (HealthStatus::Ok, models.clone()));
+                (HealthStatus::Ok, models)
+            }
+            other => {
+                self.missed_once.remove(key);
+                self.last_ok.remove(key);
+                (other, models)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,12 +102,20 @@ pub async fn probe_provider_models(provider: &ModelProvider, base_url: &str, api
     for (k, v) in provider.auth_headers(api_key) {
         req = req.header(k, v);
     }
-    let Ok(resp) = req.send().await else {
-        return Ok(ModelProbeResult {
-            status: HealthStatus::NotRunning,
-            models: Vec::new(),
-            detected_context_window: None,
-        });
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(err) => {
+            let status = if err.is_timeout() && !err.is_connect() {
+                HealthStatus::Timeout
+            } else {
+                HealthStatus::NotRunning
+            };
+            return Ok(ModelProbeResult {
+                status,
+                models: Vec::new(),
+                detected_context_window: None,
+            });
+        }
     };
     let status = resp.status().as_u16();
     if status == 401 || status == 403 {
