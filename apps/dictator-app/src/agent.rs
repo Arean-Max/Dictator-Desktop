@@ -4,8 +4,8 @@ use std::process::Command as StdCommand;
 use std::time::Duration;
 
 use dictator_core::{gregorian_date, AgentBackend, PhoneCallProviderId, UiLanguage};
-use dictator_dictation::transcribe_local_whisper_with_bin;
-use dictator_guard::sanitize::{resolve_under, strip_history_markers};
+use dictator_dictation::transcribe_voice_message_with_bin;
+use dictator_guard::sanitize::{resolve_under, strip_history_markers, strip_media_lines};
 use dictator_guard::ssrf::validate_public_url;
 use dictator_guard::{evaluate_tool_rule, explain_tool_never_refusal, ActionRule, UpdateNetworkWindow};
 use dictator_models::{start_phone_call_with_base, BlandProvider, PhoneCallRequest, SpekoProvider};
@@ -521,9 +521,13 @@ async fn step_agent_loop(
         let raw_calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
         if raw_calls.is_empty() {
             let raw_reply = msg["content"].as_str().unwrap_or("").trim();
-            let reply = strip_history_markers(raw_reply);
+            let (reply, _) = strip_media_lines(&strip_history_markers(raw_reply));
             return Ok(AgentTurnOutcome::Completed {
-                reply: if reply.is_empty() { "Done.".into() } else { reply },
+                reply: if reply.is_empty() && state.attachments.is_empty() {
+                    "Done.".into()
+                } else {
+                    reply
+                },
                 attachments: state.attachments,
             });
         }
@@ -761,16 +765,16 @@ async fn execute_single_tool(
             }
         }
         "recall" => {
-            let query = call.args["query"].as_str().unwrap_or("").to_lowercase();
-            match MemoryStore::open(&env.db_path).and_then(|s| s.list_memories(50)) {
-                Ok(items) => {
-                    let hits: Vec<_> = items
-                        .into_iter()
-                        .filter(|m| query.is_empty() || m.content.to_lowercase().contains(&query))
-                        .take(15)
-                        .collect();
-                    serde_json::to_string(&hits).unwrap_or_else(|_| "[]".into())
+            let query = call.args["query"].as_str().unwrap_or("").trim();
+            let res = MemoryStore::open(&env.db_path).and_then(|s| {
+                if query.is_empty() {
+                    s.list_memories(15)
+                } else {
+                    s.search_memories(query, 15)
                 }
+            });
+            match res {
+                Ok(hits) => serde_json::to_string(&hits).unwrap_or_else(|_| "[]".into()),
                 Err(err) => format!("recall error: {err}"),
             }
         }
@@ -1011,7 +1015,7 @@ pub fn transcribe_voice_bytes(
     if samples.is_empty() {
         return Err("empty voice audio".into());
     }
-    transcribe_local_whisper_with_bin(&samples, model_path, language, whisper_bin.map(|p| p.as_path()))
+    transcribe_voice_message_with_bin(&samples, model_path, language, whisper_bin.map(|p| p.as_path()))
         .map_err(|e| e.to_string())
 }
 

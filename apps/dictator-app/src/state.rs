@@ -13,7 +13,7 @@ use dictator_guard::{
 };
 use dictator_models::{
     scan_local_models, HealthStatus, HfModelFile, HfRepoSummary, LocalLlamaServer,
-    LocalModelFile, ModelProvider, PhoneCallsLedger,
+    LocalModelFile, ModelProvider, PhoneCallsLedger, ProbeHealthTracker,
 };
 use dictator_proxy::ProxyState;
 use dictator_sandbox::{
@@ -146,6 +146,8 @@ pub enum BotEvent {
 pub enum AppEvent {
     ProviderProbed {
         provider_id: String,
+        base_url: String,
+        revision: u64,
         status: HealthStatus,
         models: Vec<String>,
         detected_context: Option<u32>,
@@ -154,12 +156,18 @@ pub enum AppEvent {
     HfRepoFiles { repo_id: String, result: Result<Vec<HfModelFile>, String> },
     HfDownloadProgress(DownloadState),
     HfDownloadDone { result: Result<String, String> },
-    ChatTurnDone(Result<crate::agent::AgentTurnOutcome, String>),
+    ChatTurnDone {
+        generation: u64,
+        result: Result<crate::agent::AgentTurnOutcome, String>,
+    },
     SandboxCompleted(Result<SandboxOutput, String>),
     BotUpdated(BotEvent),
     ProxyReady(Result<u16, String>),
     WhisperCompleted(Result<String, String>),
-    TranscriptCleaned(Result<String, String>),
+    TranscriptCleaned {
+        original: String,
+        result: Result<String, String>,
+    },
     IpcCommand(IpcRequest),
     UpdateChecked(Result<AppUpdateInfo, String>),
     McpProbed { server_name: String, tools: Result<Vec<String>, String> },
@@ -227,6 +235,9 @@ pub struct AppState {
 
     pub providers: Vec<ModelProvider>,
     pub provider_probes: BTreeMap<String, (HealthStatus, Vec<String>)>,
+    pub probe_health: ProbeHealthTracker,
+    pub model_probe_rev: u64,
+    pub provider_probe_revs: BTreeMap<String, u64>,
     pub provider_context_windows: BTreeMap<String, u32>,
     pub custom_context_input: String,
     pub custom_context_manual: bool,
@@ -248,6 +259,7 @@ pub struct AppState {
     pub dictation_history: DictationHistory,
     pub dictation_vocab: DictationVocabulary,
     pub dictation_vocab_input: String,
+    pub dictation_vocab_save_failed: bool,
     pub whisper_download_preset: Option<String>,
     pub hotkey_picker_open: bool,
     pub input_devices: Vec<String>,
@@ -321,6 +333,7 @@ pub struct AppState {
     pub chat_input: String,
     pub chat_busy: bool,
     pub chat_error: Option<String>,
+    pub chat_generation: u64,
     pub chat_confirm_seq: u64,
     pub chat_pending_queue: VecDeque<PendingChatConfirm>,
 }
@@ -493,6 +506,9 @@ impl AppState {
             llama_server: Arc::new(Mutex::new(LocalLlamaServer::new())),
             providers: ModelProvider::builtin(),
             provider_probes: BTreeMap::new(),
+            probe_health: ProbeHealthTracker::default(),
+            model_probe_rev: 0,
+            provider_probe_revs: BTreeMap::new(),
             provider_context_windows: BTreeMap::new(),
             custom_context_input,
             custom_context_manual,
@@ -513,6 +529,7 @@ impl AppState {
             dictation_history,
             dictation_vocab,
             dictation_vocab_input,
+            dictation_vocab_save_failed: false,
             whisper_download_preset: None,
             hotkey_picker_open: false,
             input_devices: dictator_dictation::list_input_devices(),
@@ -578,6 +595,7 @@ impl AppState {
             chat_input: String::new(),
             chat_busy: false,
             chat_error: None,
+            chat_generation: 0,
             chat_confirm_seq: 0,
             chat_pending_queue: VecDeque::new(),
         };
@@ -645,9 +663,11 @@ impl AppState {
             })
             .collect();
         if let Err(err) = save_vocabulary_file(&self.paths.data_dir.join("vocabulary.json"), &valid_entries) {
+            self.dictation_vocab_save_failed = true;
             self.error = Some(err);
             return;
         }
+        self.dictation_vocab_save_failed = false;
         let rejected_count = compiled.rejected.len();
         let saved_count = valid_entries.len();
         if rejected_count == 0 {
@@ -748,9 +768,14 @@ impl AppState {
     }
 
     pub fn record_activity(&mut self, action: &str, outcome: &str, detail: &str) {
+        let now = Self::now_secs();
+        if !self.usage.record_activity_event(action, detail, now) {
+            return;
+        }
         self.journal.log(action, detail);
         if let Some(store) = &self.memory_store {
-            let _ = store.log_activity(action, outcome, detail);
+            let cutoff = self.usage.accept_from_secs() as i64;
+            let _ = store.log_activity_at(action, outcome, detail, now as i64, cutoff);
             self.reload_activities();
         }
     }

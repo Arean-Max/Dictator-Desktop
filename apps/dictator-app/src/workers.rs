@@ -4,10 +4,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
+use dictator_core::AgentBackend;
 use dictator_dictation::{
-    transcribe_local_whisper_with_hints, AudioCapture, DotScopeStage,
+    accept_cleanup_digit_guard, transcribe_local_whisper_with_hints, AudioCapture, DotScopeStage,
 };
-use dictator_guard::sanitize::{fence_untrusted, strip_history_markers};
+use dictator_guard::sanitize::{fence_untrusted, strip_history_markers, strip_media_lines};
 use dictator_guard::{ActionRule, TelegramPolicy};
 use dictator_ipc::{serve_ipc, IpcRequest, IpcResponse};
 use dictator_models::{probe_provider_models, HfClient, HfModelFile, LocalModelFile};
@@ -244,7 +245,7 @@ impl AppState {
         }
     }
 
-    pub fn probe_provider(&self, provider_id: &str) {
+    pub fn probe_provider(&mut self, provider_id: &str) {
         let Some(provider) = self
             .providers
             .iter()
@@ -267,14 +268,20 @@ impl AppState {
         if !provider.is_local && !provider.is_custom && secret_opt.is_none() {
             return;
         }
+        self.model_probe_rev = self.model_probe_rev.saturating_add(1);
+        let revision = self.model_probe_rev;
+        self.provider_probe_revs.insert(provider.id.clone(), revision);
         let key = secret_opt.unwrap_or_else(|| "local".into());
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
             let pid = provider.id.clone();
+            let probed_url = base_url.clone();
             match probe_provider_models(&provider, &base_url, &key).await {
                 Ok(res) => {
                     let _ = tx.send(AppEvent::ProviderProbed {
                         provider_id: pid,
+                        base_url: probed_url,
+                        revision,
                         status: res.status,
                         models: res.models,
                         detected_context: res.detected_context_window,
@@ -283,6 +290,8 @@ impl AppState {
                 Err(_) => {
                     let _ = tx.send(AppEvent::ProviderProbed {
                         provider_id: pid,
+                        base_url: probed_url,
+                        revision,
                         status: dictator_models::HealthStatus::NotRunning,
                         models: Vec::new(),
                         detected_context: None,
@@ -476,6 +485,24 @@ impl AppState {
         }
     }
 
+    pub fn reset_chat_session(&mut self) {
+        self.chat_generation = self.chat_generation.saturating_add(1);
+        self.chat_messages.clear();
+        self.chat_pending_queue.clear();
+        self.chat_error = None;
+        self.chat_busy = false;
+    }
+
+    pub fn set_agent_backend(&mut self, next: AgentBackend) {
+        if self.config.backend == next {
+            return;
+        }
+        self.config.backend = next;
+        self.chat_generation = self.chat_generation.saturating_add(1);
+        self.chat_pending_queue.clear();
+        self.sync_proxy_target();
+    }
+
     pub fn send_chat_message(&mut self) {
         let prompt = self.chat_input.trim().to_string();
         if prompt.is_empty() || self.chat_busy || self.proxy_port == 0 {
@@ -497,11 +524,12 @@ impl AppState {
             .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
             .collect();
         let env = self.build_agent_env();
+        let generation = self.chat_generation;
         self.ensure_local_hf_server_if_needed();
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let res = run_agent_turn(env, history, false).await;
-            let _ = tx.send(AppEvent::ChatTurnDone(res));
+            let result = run_agent_turn(env, history, false).await;
+            let _ = tx.send(AppEvent::ChatTurnDone { generation, result });
         });
     }
 
@@ -525,10 +553,11 @@ impl AppState {
             return;
         }
         self.chat_busy = true;
+        let generation = self.chat_generation;
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let res = resume_agent_turn_with_reason(confirm.paused, approved, remember_never, false).await;
-            let _ = tx.send(AppEvent::ChatTurnDone(res));
+            let result = resume_agent_turn_with_reason(confirm.paused, approved, remember_never, false).await;
+            let _ = tx.send(AppEvent::ChatTurnDone { generation, result });
         });
     }
 
@@ -536,7 +565,14 @@ impl AppState {
         if self.config.phone_provider == next {
             return;
         }
+        let prev = self.config.phone_provider;
         self.config.phone_provider = next;
+        if let Err(err) = self.config.save(&self.paths.config_file()) {
+            self.config.phone_provider = prev;
+            self.error = Some(err.to_string());
+            return;
+        }
+        self.saved_config = self.config.clone();
         self.phone_from_input = self
             .config
             .phone_from_by_provider
@@ -883,11 +919,23 @@ impl AppState {
         match ev {
             AppEvent::ProxyReady(Ok(port)) => self.proxy_port = port,
             AppEvent::ProxyReady(Err(err)) => self.error = Some(err),
-            AppEvent::ProviderProbed { provider_id, status, models, detected_context } => {
+            AppEvent::ProviderProbed {
+                provider_id,
+                base_url,
+                revision,
+                status,
+                models,
+                detected_context,
+            } => {
+                if self.provider_probe_revs.get(&provider_id).copied().unwrap_or(0) != revision {
+                    return;
+                }
                 if let Some(ctx) = detected_context {
                     self.provider_context_windows.insert(provider_id.clone(), ctx);
                 }
-                self.provider_probes.insert(provider_id, (status, models));
+                let key = format!("{provider_id}|{base_url}");
+                let (eff_status, eff_models) = self.probe_health.record(&key, status, models);
+                self.provider_probes.insert(provider_id, (eff_status, eff_models));
             }
             AppEvent::HfSearchDone(Ok(repos)) => {
                 self.hf_searching = false;
@@ -927,10 +975,14 @@ impl AppState {
                     Err(err) => self.error = Some(err),
                 }
             }
-            AppEvent::ChatTurnDone(res) => {
+            AppEvent::ChatTurnDone { generation, result } => {
+                if generation != self.chat_generation {
+                    return;
+                }
                 self.chat_busy = false;
-                match res {
+                match result {
                     Ok(AgentTurnOutcome::Completed { reply, attachments }) => {
+                        let (clean_reply, _) = strip_media_lines(&strip_history_markers(&reply));
                         let extra = if attachments.is_empty() {
                             String::new()
                         } else {
@@ -939,7 +991,7 @@ impl AppState {
                         };
                         self.chat_messages.push(ChatMessage {
                             role: "assistant".into(),
-                            content: format!("{reply}{extra}"),
+                            content: format!("{clean_reply}{extra}"),
                         });
                         self.reload_memories();
                         self.reload_activities();
@@ -1004,6 +1056,7 @@ impl AppState {
                             let model = if self.config.model.is_empty() { "default".to_string() } else { self.config.model.clone() };
                             let tx = self.tx.clone();
                             let fallback = text.clone();
+                            let original = text.clone();
                             let sys_prompt = self.dictation_vocab.format_cleanup_system_prompt(
                                 "Fix dictation punctuation and typos only. Output the cleaned text only.",
                             );
@@ -1014,10 +1067,16 @@ impl AppState {
                                 ];
                                 match request_proxy_completion(port, &token, &model, 512, msgs).await {
                                     Ok(cleaned) if !cleaned.trim().is_empty() => {
-                                        let _ = tx.send(AppEvent::TranscriptCleaned(Ok(cleaned)));
+                                        let _ = tx.send(AppEvent::TranscriptCleaned {
+                                            original,
+                                            result: Ok(cleaned),
+                                        });
                                     }
                                     _ => {
-                                        let _ = tx.send(AppEvent::TranscriptCleaned(Err(fallback)));
+                                        let _ = tx.send(AppEvent::TranscriptCleaned {
+                                            original,
+                                            result: Err(fallback),
+                                        });
                                     }
                                 }
                             });
@@ -1040,10 +1099,11 @@ impl AppState {
                     );
                 }
             },
-            AppEvent::TranscriptCleaned(res) => {
-                let final_text = match res {
+            AppEvent::TranscriptCleaned { original, result } => {
+                let final_text = match result {
                     Ok(cleaned) => {
-                        let applied = self.dictation_vocab.apply(&cleaned);
+                        let guarded = accept_cleanup_digit_guard(&original, &cleaned);
+                        let applied = self.dictation_vocab.apply(&guarded);
                         self.last_transcript = applied.clone();
                         applied
                     }
@@ -1141,12 +1201,16 @@ impl AppState {
             }
             IpcRequest::SelectModel { provider, model } => {
                 if dictator_models::ModelProvider::by_id(&provider).is_some() {
-                    self.config.provider = provider;
+                    if self.config.provider != provider {
+                        self.chat_pending_queue.clear();
+                        self.chat_generation = self.chat_generation.saturating_add(1);
+                    }
+                    self.config.provider = provider.clone();
                     if !model.is_empty() {
                         self.config.model = model;
                     }
                     self.sync_proxy_target();
-                    self.probe_provider(&self.config.provider);
+                    self.probe_provider(&provider);
                     self.sync_ipc_snapshot();
                 }
             }
@@ -1407,6 +1471,7 @@ async fn run_bot_loop(
                             let trimmed = text.trim();
                             if is_stop_command(trimmed) {
                                 let key = conversation_key(msg.chat_id, msg.thread_id);
+                                shared.pending.lock().await.retain(|_, v| v.conv_key != key);
                                 let aborted = if let Some(handle) =
                                     shared.active_turns.lock().await.remove(&key)
                                 {
@@ -1694,7 +1759,7 @@ async fn deliver_tg_outcome(
 ) {
     match outcome {
         AgentTurnOutcome::Completed { reply, attachments } => {
-            let clean_reply = strip_history_markers(&reply);
+            let (clean_reply, _) = strip_media_lines(&strip_history_markers(&reply));
             if !clean_reply.is_empty() {
                 let mut map = shared.histories.lock().await;
                 let q = map
